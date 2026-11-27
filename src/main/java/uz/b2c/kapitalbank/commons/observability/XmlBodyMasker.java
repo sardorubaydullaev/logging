@@ -429,9 +429,9 @@ public final class XmlBodyMasker {
 
     /**
      * Номер карты, разрезанный разметкой: 86001234&lt;b/&gt;56781233. Цифры вне тегов собираются в группы
-     * (группы разделяет пробел, дефис или разметка); любая последовательность соседних групп, которая пересекает
-     * разметку и содержит 13–19 цифр с верной контрольной суммой, считается номером: все её цифры, кроме первых 6
-     * и последних 4, заменяются на '*'.
+     * (группы разделяют разделители номера или разметка); последовательность соседних групп, которая пересекает
+     * разметку и содержит 13–19 цифр с верной контрольной суммой, считается номером. Пересекающиеся совпадения
+     * объединяются, и у участка все цифры, кроме первых 6 и последних 4, заменяются на '*'.
      */
     static String maskDigitsAcrossMarkup(final String xml) {
         // группы цифр вне тегов; null разделяет цепочки, markupBefore — была ли разметка перед группой
@@ -468,50 +468,64 @@ public final class XmlBodyMasker {
         StringBuilder result = null;
         int g = 0;
         while (g < groups.size()) {
-            if (groups.get(g) == null) {
+            int last = groups.get(g) == null ? -1 : panEnd(xml, groups, markupBefore, g);
+            if (last < 0) {
                 g++;
                 continue;
             }
-            int matchedEnd = -1;
-            int digits = 0;
-            boolean crossesMarkup = false;
-            for (int k = g; k < groups.size() && groups.get(k) != null; k++) {
-                int[] group = groups.get(k);
-                digits += group[1] - group[0];
-                crossesMarkup |= k > g && markupBefore.get(k);
-                if (digits > 19) {
-                    break;
+            // пересекающиеся совпадения — один участок, как в LogTextMasker: ложное совпадение с соседним числом
+            // не оставляет открытым хвост настоящего номера
+            for (int inner = g + 1; inner <= last; inner++) {
+                int innerLast = panEnd(xml, groups, markupBefore, inner);
+                if (innerLast > last) {
+                    last = innerLast;
                 }
-                if (digits >= 13 && crossesMarkup && luhn(xml, groups.subList(g, k + 1))) {
-                    matchedEnd = k;
-                    break;
-                }
-            }
-            if (matchedEnd < 0) {
-                g++;
-                continue;
             }
             if (result == null) {
                 result = new StringBuilder(xml);
             }
+            int total = 0;
+            for (int k = g; k <= last; k++) {
+                total += groups.get(k)[1] - groups.get(k)[0];
+            }
             int seen = 0;
-            for (int k = g; k <= matchedEnd; k++) {
+            for (int k = g; k <= last; k++) {
                 int[] group = groups.get(k);
                 for (int p = group[0]; p < group[1]; p++) {
-                    if (seen >= 6 && seen < digits - 4) {
+                    if (seen >= 6 && seen < total - 4) {
                         result.setCharAt(p, '*');
                     }
                     seen++;
                 }
             }
-            g = matchedEnd + 1;
+            g = last + 1;
         }
         return result == null ? xml : result.toString();
     }
 
+    /** Последняя группа самого длинного номера через разметку, начинающегося с группы {@code first}, или -1. */
+    private static int panEnd(final String xml, final java.util.List<int[]> groups,
+                              final java.util.List<Boolean> markupBefore, final int first) {
+        int digits = 0;
+        boolean crossesMarkup = false;
+        int found = -1;
+        for (int k = first; k < groups.size() && groups.get(k) != null; k++) {
+            int[] group = groups.get(k);
+            digits += group[1] - group[0];
+            crossesMarkup |= k > first && markupBefore.get(k);
+            if (digits > 19) {
+                break;
+            }
+            if (digits >= 13 && crossesMarkup && luhn(xml, groups.subList(first, k + 1))) {
+                found = k;
+            }
+        }
+        return found;
+    }
+
     /**
-     * Что между двумя группами цифр: -1 — текст (цепочка прерывается), 0 — один пробел или дефис, 1 — разметка
-     * (теги, возможно с одним разделителем).
+     * Что между двумя группами цифр: -1 — текст (цепочка прерывается), 0 — до трёх разделителей
+     * ({@link LogTextMasker#isNumberSeparator}), 1 — разметка (теги, возможно с разделителями).
      */
     private static int gapKind(final String xml, final int from, final int to) {
         int separators = 0;
@@ -526,7 +540,7 @@ public final class XmlBodyMasker {
                 }
                 markup = true;
                 i = close + 1;
-            } else if ((c == ' ' || c == '-') && separators == 0) {
+            } else if (LogTextMasker.isNumberSeparator(c) && separators < 3) {
                 separators++;
                 i++;
             } else {

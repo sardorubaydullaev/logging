@@ -125,9 +125,7 @@ public final class HttpLogSettings {
         } else if (isJsonOrUnknown(contentType)) {
             rendered = masker.mask(data, length, truncated);
         } else if (contentType.toLowerCase(Locale.ROOT).startsWith("application/x-www-form-urlencoded")) {
-            String charset = charsetOf(contentType);
-            java.nio.charset.Charset decoding = charset != null && java.nio.charset.Charset.isSupported(charset)
-                ? java.nio.charset.Charset.forName(charset) : java.nio.charset.StandardCharsets.UTF_8;
+            java.nio.charset.Charset decoding = decoding(charsetOf(contentType));
             // обрезанная форма: последняя пара может быть оборвана, её значение в лог не идёт
             int usable = length;
             if (truncated) {
@@ -390,7 +388,14 @@ public final class HttpLogSettings {
     }
 
     private static boolean isXml(final String contentType) {
-        return contentType != null && contentType.toLowerCase(Locale.ROOT).contains("xml");
+        if (contentType == null) {
+            return false;
+        }
+        // */xml и */*+xml (application/soap+xml); xlsx (application/vnd.openxmlformats-…) — не XML-тело
+        String type = contentType.toLowerCase(Locale.ROOT);
+        int semicolon = type.indexOf(';');
+        type = (semicolon < 0 ? type : type.substring(0, semicolon)).trim();
+        return type.endsWith("/xml") || type.endsWith("+xml");
     }
 
     private static boolean isText(final String contentType) {
@@ -402,21 +407,31 @@ public final class HttpLogSettings {
      * отбрасывается хвост из цифр: в лог не попадает часть номера, оборванного на лимите.
      */
     String maskText(final byte[] data, final int length, final boolean truncated, final String charset) {
-        java.nio.charset.Charset decoding = java.nio.charset.StandardCharsets.UTF_8;
-        if (charset != null && java.nio.charset.Charset.isSupported(charset)) {
-            decoding = java.nio.charset.Charset.forName(charset);
-        }
-        String text = new String(data, 0, length, decoding);
+        String text = new String(data, 0, length, decoding(charset));
         if (truncated) {
+            // хвост из цифр и любых разделителей номера: оборванный номер 8600.1234.5678. в лог не идёт
             int end = text.length();
-            while (end > 0 && (Character.isDigit(text.charAt(end - 1)) || text.charAt(end - 1) == ' '
-                || text.charAt(end - 1) == '-' || text.charAt(end - 1) == '\uFFFD')) {
+            while (end > 0 && (Character.isDigit(text.charAt(end - 1))
+                || LogTextMasker.isNumberSeparator(text.charAt(end - 1)) || text.charAt(end - 1) == '\uFFFD')) {
                 end--;
             }
             text = text.substring(0, end);
         }
         String masked = LogTextMasker.mask(text, masker.rules());
         return truncated ? masked + LogTextMasker.TRUNCATED_MARK : masked;
+    }
+
+    /**
+     * Кодировка для разбора тела: из Content-Type, а если она неизвестна или записана с ошибкой — UTF-8. Кодировку
+     * задаёт клиент, и неверное имя не должно стирать запись об обмене.
+     */
+    static java.nio.charset.Charset decoding(final String charset) {
+        try {
+            return charset != null && java.nio.charset.Charset.isSupported(charset)
+                ? java.nio.charset.Charset.forName(charset) : java.nio.charset.StandardCharsets.UTF_8;
+        } catch (IllegalArgumentException e) {
+            return java.nio.charset.StandardCharsets.UTF_8;
+        }
     }
 
     /** Кодировка из Content-Type ({@code text/xml; charset=windows-1251}) или {@code null}. */

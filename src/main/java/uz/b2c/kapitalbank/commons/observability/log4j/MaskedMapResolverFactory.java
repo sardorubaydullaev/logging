@@ -69,6 +69,9 @@ public final class MaskedMapResolverFactory implements EventResolverFactory {
         @Override
         public boolean isResolvable(final LogEvent event) {
             Message message = event.getMessage();
+            if (legacy && message instanceof HttpLogMessage http) {
+                return !http.legacyFields().isEmpty();
+            }
             return message instanceof MapMessage<?, ?> map && !map.getIndexedReadOnlyStringMap().isEmpty();
         }
 

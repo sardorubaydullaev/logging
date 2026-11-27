@@ -6,22 +6,23 @@
 
   Формат записи описан в layout-json.json: имена полей — OpenTelemetry semantic conventions, собственные поля
   библиотеки — под префиксом uz.kapitalbank. (README, «Формат логов»). Тела запросов и ответов библиотека сама обрезает до
-  lib.observability.http-log.max-body-bytes (не больше 64 КБ) с меткой «...[truncated]», сообщения и стеки — до 32 КБ.
-  maxStringLength (102400 символов) выше этих пределов с учётом роста тела при маскировании (худший случай —
-  короткие значения, заменённые на «***», около ×1,5) и срабатывает только как страховка.
+  lib.observability.http-log.max-body-bytes (не больше 16 КБ) с меткой «...[truncated]», сообщения и стеки — до 32 КБ.
+  maxStringLength (49152 символа) выше этих пределов (тело до 16 КБ, сообщение и стек до 32 КБ) с учётом роста
+  при маскировании (худший случай — короткие значения, заменённые на «***», около ×1,5) и срабатывает только как
+  страховка.
   maxStringLength — это ещё и начальный размер двух буферов log4j на каждый контекст записи, поэтому число
-  контекстов ограничено пулом recyclerFactory="queue:capacity=16": удержание не больше ~5 МБ на сервис
+  контекстов ограничено пулом recyclerFactory="queue:capacity=16": удержание не больше ~3 МБ на сервис
   при любом числе ядер и потоков (без ограничения — до 37–78 МБ, ревью 2026-11-26).
   Уровни логгеров по-прежнему задаются через logging.level.* в application.yml.
 -->
-<Configuration status="warn" name="lib-observability-json">
+<Configuration status="off" name="lib-observability-json">
     <Properties>
         <Property name="service.name">${spring:spring.application.name:-unknown}</Property>
     </Properties>
 
     <Appenders>
         <Console name="stdout" target="SYSTEM_OUT">
-            <JsonTemplateLayout eventTemplateUri="classpath:lib-observability/layout-json.json" maxStringLength="102400"
+            <JsonTemplateLayout eventTemplateUri="classpath:lib-observability/layout-json.json" maxStringLength="49152"
                                 recyclerFactory="queue:capacity=16">
                 <EventTemplateAdditionalField key="service.name" value="${spring:spring.application.name:-unknown_service:java}"/>
                 <EventTemplateAdditionalField key="service.version" value="${env:SERVICE_VERSION:-unknown}"/>

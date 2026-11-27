@@ -61,8 +61,11 @@ class BodiesSwitchTest {
         assertThat(new HttpLogSettings(properties).maxBodyBytes()).isEqualTo(HttpLogProperties.MAX_BODY_BYTES);
         properties.setMaxBodyBytes(0);
         assertThat(new HttpLogSettings(properties).maxBodyBytes()).isEqualTo(HttpLogProperties.MIN_BODY_BYTES);
+        properties.setMaxBodyBytes(16 * 1024);
+        assertThat(new HttpLogSettings(properties).maxBodyBytes()).isEqualTo(16 * 1024);
+        // rc6: верхняя граница 16 КБ (было 64 КБ) — решение по ревью 2026-11-27
         properties.setMaxBodyBytes(32 * 1024);
-        assertThat(new HttpLogSettings(properties).maxBodyBytes()).isEqualTo(32 * 1024);
+        assertThat(new HttpLogSettings(properties).maxBodyBytes()).isEqualTo(16 * 1024);
     }
 
     @Test

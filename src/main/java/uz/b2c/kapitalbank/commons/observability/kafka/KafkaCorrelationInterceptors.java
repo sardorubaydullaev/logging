@@ -60,15 +60,28 @@ public final class KafkaCorrelationInterceptors {
                 correlationId = Correlation.newId();
             }
             String clientDeviceId = MDC.get(Correlation.CLIENT_DEVICE_ID);
-            set(record.headers(), Correlation.CORRELATION_ID, correlationId);
-            set(record.headers(), Correlation.CLIENT_DEVICE_ID,
-                clientDeviceId == null || clientDeviceId.isBlank() ? correlationId : clientDeviceId);
+            // заголовки, которые сервис поставил сам (outbox-relay из сохранённого события), не перезаписываются
+            Headers headers = record.headers();
+            String existing = value(headers, Correlation.CORRELATION_ID);
+            if (existing != null) {
+                correlationId = existing;
+            } else {
+                headers.add(Correlation.CORRELATION_ID, correlationId.getBytes(StandardCharsets.UTF_8));
+            }
+            if (value(headers, Correlation.CLIENT_DEVICE_ID) == null) {
+                String device = clientDeviceId == null || clientDeviceId.isBlank() ? correlationId : clientDeviceId;
+                headers.add(Correlation.CLIENT_DEVICE_ID, device.getBytes(StandardCharsets.UTF_8));
+            }
             return record;
         }
 
-        private static void set(final Headers headers, final String name, final String value) {
-            headers.remove(name);
-            headers.add(name, value.getBytes(StandardCharsets.UTF_8));
+        private static String value(final Headers headers, final String name) {
+            Header header = headers.lastHeader(name);
+            if (header == null || header.value() == null || header.value().length == 0) {
+                return null;
+            }
+            String text = new String(header.value(), StandardCharsets.UTF_8);
+            return text.isBlank() ? null : text;
         }
 
         @Override

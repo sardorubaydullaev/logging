@@ -5,7 +5,7 @@
   (layout-legacy-kafka.json), чтобы текущие потребители топика продолжали работать.
 
   Отличия от Kafka-аппендера старой библиотеки, ради которых он не блокирует запросы:
-  1. Отправка в отдельном потоке за очередью на 1024 события. Если Kafka не успевает и очередь полна,
+  1. Отправка в отдельном потоке за очередью на 256 событий. Если Kafka не успевает и очередь полна,
      событие в Kafka не уходит (в stdout оно уже записано), а поток запроса не ждёт.
   2. Продюсер не блокирует даже фоновый поток дольше 2 с и не держит больше 16 МБ буфера.
 
@@ -15,7 +15,12 @@
   манифест менять не нужно. kafka-clients библиотека 1.x приносит сама.
   Kafka-аппендер в log4j2 помечен устаревшим, поэтому этот режим только на период перехода.
 -->
-<Configuration status="warn" name="lib-observability-json-kafka">
+<!--
+  status="off": служебные сообщения log4j (в том числе «Unable to write to Kafka in appender [...]» с настройками
+  продюсера и паролем SASL) не печатаются в stdout. Их пишет в stderr JSON-строкой и с маскированием слушатель
+  библиотеки (MaskingStatusListener), его регистрирует LoggingConfigSelector.
+-->
+<Configuration status="off" name="lib-observability-json-kafka">
     <Properties>
         <Property name="service.name">${spring:spring.application.name:-unknown}</Property>
         <!-- те же свойства, что читала прежняя библиотека; значения по умолчанию и переменные LOGGING_KAFKA_*
@@ -30,7 +35,7 @@
 
     <Appenders>
         <Console name="stdout" target="SYSTEM_OUT">
-            <JsonTemplateLayout eventTemplateUri="classpath:lib-observability/layout-json.json" maxStringLength="102400"
+            <JsonTemplateLayout eventTemplateUri="classpath:lib-observability/layout-json.json" maxStringLength="49152"
                                 recyclerFactory="queue:capacity=16">
                 <EventTemplateAdditionalField key="service.name" value="${spring:spring.application.name:-unknown_service:java}"/>
                 <EventTemplateAdditionalField key="service.version" value="${env:SERVICE_VERSION:-unknown}"/>
@@ -56,9 +61,15 @@
             </JsonTemplateLayout>
         </Kafka>
 
-        <Async name="AsyncKafka" bufferSize="1024" blocking="false" shutdownTimeout="3000" includeLocation="false">
+        <!-- очередь на 256 событий из лёгких копий HTTP-записей: при недоступной Kafka держит единицы МБ -->
+        <Async name="AsyncKafka" bufferSize="256" blocking="false" shutdownTimeout="3000" includeLocation="false">
             <AppenderRef ref="Kafka"/>
         </Async>
+
+        <Rewrite name="LegacyKafka">
+            <LegacyKafkaRewrite maxStringLength="5000"/>
+            <AppenderRef ref="AsyncKafka"/>
+        </Rewrite>
     </Appenders>
 
     <Loggers>
@@ -68,7 +79,7 @@
         </Logger>
         <Root level="INFO">
             <AppenderRef ref="stdout"/>
-            <AppenderRef ref="AsyncKafka"/>
+            <AppenderRef ref="LegacyKafka"/>
         </Root>
     </Loggers>
 </Configuration>

@@ -48,6 +48,18 @@ public final class HttpLogMessage extends MapMessage<HttpLogMessage, Object> {
         return Collections.unmodifiableMap(legacy);
     }
 
+    /**
+     * Лёгкая копия для очереди Kafka-топика: только прежний набор полей, строки длиннее {@code maxChars} обрезаны.
+     * Kafka-шаблон всё равно режет строки до {@code maxChars - 1} символов с суффиксом, поэтому вывод тот же, а очередь
+     * при недоступной Kafka не держит полные тела (до 64 КБ на запись).
+     */
+    public HttpLogMessage legacyCopy(final int maxChars) {
+        HttpLogMessage copy = new HttpLogMessage(summary);
+        legacy.forEach((key, value) -> copy.legacy.put(key,
+            value instanceof String text && text.length() > maxChars ? text.substring(0, maxChars) : value));
+        return copy;
+    }
+
     public String summary() {
         return summary;
     }

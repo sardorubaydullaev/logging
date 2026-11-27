@@ -1,6 +1,7 @@
 package uz.b2c.kapitalbank.commons.observability.e2e;
 
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 import org.apache.logging.log4j.LogManager;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -116,6 +117,31 @@ class TomcatTransparencyTest {
         @PostMapping("/fail")
         String fail(@RequestBody final byte[] body) {
             throw new IllegalStateException("boom");
+        }
+
+        @PostMapping("/writer-reset-buffer")
+        void writerResetBuffer(final HttpServletResponse response) throws Exception {
+            response.setContentType("text/plain;charset=UTF-8");
+            response.getWriter().write("DRAFT-WITH-SECRET;");
+            response.resetBuffer();
+            response.getWriter().write("final");
+        }
+
+        @PostMapping("/writer-reset")
+        void writerReset(final HttpServletResponse response) throws Exception {
+            response.setContentType("text/plain;charset=UTF-8");
+            response.getWriter().write("STALE-PARTIAL-BODY");
+            response.reset();
+            response.setStatus(400);
+            response.setContentType("text/plain;charset=UTF-8");
+            response.getWriter().write("OK");
+        }
+
+        @PostMapping("/writer-send-error")
+        void writerSendError(final HttpServletResponse response) throws Exception {
+            response.setContentType("text/plain;charset=UTF-8");
+            response.getWriter().write("partial-body");
+            response.sendError(409);
         }
 
         @PostMapping("/deferred")
@@ -318,6 +344,10 @@ class TomcatTransparencyTest {
             assertThat(line).contains("\"uz.kapitalbank.correlation_id\":");
             // маршрут — обработчика, а не страницы ошибки /error; у 404 и 405 обработчика нет
             assertThat(line).as("route for %s", c).doesNotContain("\"http.route\":\"/error\"");
+            if (c.status() == 404) {
+                // у 404 нет обработчика: шаблон статики «/**» маршрутом не считается
+                assertThat(line).as("route for %s", c).doesNotContain("\"http.route\"");
+            }
             if (c.status() != 404 && c.status() != 405 && c.status() != 415) {
                 assertThat(line).as("route for %s", c).contains("\"http.route\":\"" + c.path() + "\"");
             }
@@ -390,6 +420,26 @@ class TomcatTransparencyTest {
     }
 
     // ---------- helpers ----------
+
+    @Test
+    void writerResetIsTransparent() throws Exception {
+        // без библиотеки клиент получает только то, что записано после resetBuffer()/reset()
+        HttpResponse<String> buffered = post("/writer-reset-buffer", "application/json", BODY.getBytes(StandardCharsets.UTF_8));
+        assertThat(buffered.body()).isEqualTo("final");
+        HttpResponse<String> reset = post("/writer-reset", "application/json", BODY.getBytes(StandardCharsets.UTF_8));
+        assertThat(reset.statusCode()).isEqualTo(400);
+        assertThat(reset.body()).isEqualTo("OK");
+        HttpResponse<String> error = post("/writer-send-error", "application/json", BODY.getBytes(StandardCharsets.UTF_8));
+        assertThat(error.statusCode()).isEqualTo(409);
+        assertThat(error.body()).doesNotContain("partial-body");
+        TimeUnit.MILLISECONDS.sleep(300);
+        String log = LOG.toString(StandardCharsets.UTF_8);
+        String resetLine = log.lines().filter(l -> l.contains("POST /writer-reset ->")).reduce((a, b) -> b).orElse("");
+        // в лог идёт то, что получил клиент
+        assertThat(resetLine).contains("\"http.response.body.content\":\"OK\"").doesNotContain("STALE");
+        String errorLine = log.lines().filter(l -> l.contains("POST /writer-send-error ->")).reduce((a, b) -> b).orElse("");
+        assertThat(errorLine).isNotEmpty().doesNotContain("partial-body");
+    }
 
     private static HttpResponse<String> post(final String path, final String contentType, final byte[] body)
         throws Exception {

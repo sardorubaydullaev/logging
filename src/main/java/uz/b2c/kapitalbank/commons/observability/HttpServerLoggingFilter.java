@@ -41,6 +41,7 @@ public class HttpServerLoggingFilter extends OncePerRequestFilter {
     static final String LOGGER_NAME = "observability.http.in";
     private static final String PENDING = HttpServerLoggingFilter.class.getName() + ".PENDING";
     /** Маршрут обработчика, снятый до прохода ERROR: страница ошибки перезаписывает его на /error. */
+    private static final int NOT_FOUND = 404;
     private static final String ROUTE = HttpServerLoggingFilter.class.getName() + ".ROUTE";
     private static final String NO_ROUTE = "";
     private static final int CLIENT_ERROR = 400;
@@ -295,7 +296,7 @@ public class HttpServerLoggingFilter extends OncePerRequestFilter {
                 sink.log(level, buildMessage(request, response, capturedRequest, capturedResponse,
                     failure, TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start)));
             }
-        } catch (RuntimeException e) {
+        } catch (RuntimeException | LinkageError | AssertionError e) {
             // сбой логирования не должен менять ответ клиенту
             StatusLogger.getLogger().warn("HTTP in logging failed", e);
         }
@@ -323,8 +324,10 @@ public class HttpServerLoggingFilter extends OncePerRequestFilter {
         // по OpenTelemetry url.path — путь из URI, а http.route включает корень приложения (context-path)
         String contextPath = request.getContextPath() == null ? "" : request.getContextPath();
         String fullPath = contextPath.isEmpty() ? path : LogTextMasker.maskPath(request.getRequestURI());
-        String fullRoute = route == null || contextPath.isEmpty() ? route : contextPath + route;
-        String summary = "HTTP in " + request.getMethod() + " " + path + " -> " + outcome + " in " + durationMs + " ms";
+        // у 404 обработчика нет: шаблон «/**» обработчика статики Spring Boot — не маршрут (ревью 2026-11-27)
+        String handlerRoute = status == NOT_FOUND ? null : route;
+        String fullRoute = handlerRoute == null || contextPath.isEmpty() ? handlerRoute : contextPath + handlerRoute;
+        String summary = "HTTP in " + summaryMethod(request.getMethod()) + " " + path + " -> " + outcome + " in " + durationMs + " ms";
 
         // имена полей — OpenTelemetry semantic conventions (HTTP server); свои поля — под префиксом uz.kapitalbank.
         String method = request.getMethod();
@@ -368,8 +371,9 @@ public class HttpServerLoggingFilter extends OncePerRequestFilter {
             long bytes = capturedRequest.totalBytes();
             if (capturedRequest.isFormPost()) {
                 Map<String, String[]> form = capturedRequest.formForLog();
-                content = form != null ? settings.renderForm(form)
-                    : "[" + request.getContentType() + ", " + bytes + " bytes]";
+                String rendered = form != null ? settings.renderForm(form) : null;
+                content = rendered == null ? "[" + request.getContentType() + ", " + bytes + " bytes]"
+                    : capturedRequest.formTruncated() ? rendered + LogTextMasker.TRUNCATED_MARK : rendered;
             } else if (capturedRequest.isMultipart()) {
                 String parts = capturedRequest.partsForLog();
                 content = parts != null ? parts : "[" + request.getContentType() + ", " + bytes + " bytes, not parsed]";
@@ -396,6 +400,11 @@ public class HttpServerLoggingFilter extends OncePerRequestFilter {
                 .legacy("http.response.body.content", responseBody);
         }
         return message;
+    }
+
+    /** Метод для message: нестандартный — через маскер, как в http.request.method_original. */
+    static String summaryMethod(final String method) {
+        return HttpLogSettings.knownMethod(method) ? method : LogTextMasker.maskOrPlaceholder(method);
     }
 
     private static String userAgent(final HttpServletRequest request) {

@@ -11,7 +11,8 @@ import uz.b2c.kapitalbank.commons.observability.MaskingRules.Rule;
  * <ul>
  *     <li>«поле — значение» для полей из {@link MaskingRules}: {@code "pan":"…"}, {@code \"pan\":\"…\"}
  *     (экранированный JSON), {@code pan=…}, {@code pan: …}, {@code <pan>…</pan>}, {@code &lt;pan&gt;…};</li>
- *     <li>номера карт в любом месте: 13–19 цифр, в том числе группами через пробел или дефис, с проверкой Луна;</li>
+ *     <li>номера карт в любом месте: 13–19 цифр, в том числе группами через любые пробелы, {@code - . / _ ,},
+ *     с проверкой Луна; соседние числа номер не раскрывают ({@link Scan#digits});</li>
  *     <li>узбекские мобильные номера {@code 998XXXXXXXXX} и {@code +998 XX XXX XX XX};</li>
  *     <li>{@code Bearer <токен>}.</li>
  * </ul>
@@ -33,7 +34,10 @@ public final class LogTextMasker {
     private static final int PHONE_DIGITS = 12;
     private static final int MAX_KEY = 64;
     private static final String BEARER = "bearer";
-    private static final int MAX_GROUPS = 8;
+    private static final int INITIAL_GROUPS = 8;
+    private static final java.util.Set<String> ENCODED_SEPARATORS = java.util.Set.of("20", "2D", "2F", "2C", "2E", "5F", "09");
+    /** Атрибуты, в которых XML-формат «имя — значение» передаёт имя поля: {@code <param name="cvv">}. */
+    private static final java.util.Set<String> KEY_ATTRIBUTES = java.util.Set.of("name", "key", "field", "param");
     private static final int MAX_DEPTH = 2;
 
     private LogTextMasker() {
@@ -61,7 +65,7 @@ public final class LogTextMasker {
         }
         // обрезка могла разрезать номер: оборванный хвост из цифр не попадает в лог
         int cut = MAX_LENGTH;
-        while (cut > 0 && (isDigit(text.charAt(cut - 1)) || text.charAt(cut - 1) == ' ' || text.charAt(cut - 1) == '-')) {
+        while (cut > 0 && (isDigit(text.charAt(cut - 1)) || isNumberSeparator(text.charAt(cut - 1)))) {
             cut--;
         }
         String head = new Scan(text.substring(0, cut), rules, depth).run();
@@ -292,7 +296,14 @@ public final class LogTextMasker {
             String name = s.substring(nameStart, nameEnd);
             int colon = name.lastIndexOf(':');
             Rule rule = rules.ruleFor(colon >= 0 ? name.substring(colon + 1) : name);
-            if (rule == null || s.charAt(close - 1) == '/') {
+            boolean selfClosing = s.charAt(close - 1) == '/';
+            if (rule == null) {
+                // «имя — значение» в атрибутах: <param name="cvv">123</param>, <Property Key="Password" Value="…"/>
+                rule = attributeKeyRule(nameEnd, close, escaped, selfClosing);
+                if (rule == null || selfClosing) {
+                    return valueStart;
+                }
+            } else if (selfClosing) {
                 return valueStart;
             }
             int end = escaped ? s.indexOf("&lt;", valueStart) : s.indexOf('<', valueStart);
@@ -301,26 +312,93 @@ public final class LogTextMasker {
             return end;
         }
 
-        // ---------- номера карт и телефоны ----------
+        /**
+         * Атрибуты открывающего тега {@code [from, to)}: если имя поля задано атрибутом name/key/field/param и это поле
+         * из словаря, возвращает его правило. У самозакрытого тега ({@code <Property Key="pin" Value="1234"/>})
+         * значения остальных атрибутов маскируются по этому правилу сразу.
+         */
+        private Rule attributeKeyRule(final int from, final int to, final boolean escaped, final boolean selfClosing) {
+            Rule rule = null;
+            int keyValueStart = -1;
+            int i = from;
+            java.util.List<int[]> others = null;
+            while (i < to) {
+                while (i < to && (s.charAt(i) == ' ' || s.charAt(i) == '\t' || s.charAt(i) == '\n' || s.charAt(i) == '\r')) {
+                    i++;
+                }
+                int attrStart = i;
+                while (i < to && (isKeyChar(s.charAt(i)) || s.charAt(i) == ':')) {
+                    i++;
+                }
+                if (i == attrStart || i >= to || s.charAt(i) != '=') {
+                    return selfClosing && rule != null && others != null ? maskAttributes(rule, others) : rule;
+                }
+                String attr = s.substring(attrStart, i);
+                i++;
+                int valueFrom;
+                int valueTo;
+                if (escaped && s.startsWith("&quot;", i)) {
+                    valueFrom = i + 6;
+                    valueTo = s.indexOf("&quot;", valueFrom);
+                    if (valueTo < 0 || valueTo > to) {
+                        return rule;
+                    }
+                    i = valueTo + 6;
+                } else if (i < to && (s.charAt(i) == '"' || s.charAt(i) == '\'')) {
+                    char quote = s.charAt(i);
+                    valueFrom = i + 1;
+                    valueTo = s.indexOf(quote, valueFrom);
+                    if (valueTo < 0 || valueTo > to) {
+                        return rule;
+                    }
+                    i = valueTo + 1;
+                } else {
+                    return rule;
+                }
+                int attrColon = attr.lastIndexOf(':');
+                String local = (attrColon >= 0 ? attr.substring(attrColon + 1) : attr).toLowerCase(java.util.Locale.ROOT);
+                if (rule == null && KEY_ATTRIBUTES.contains(local)) {
+                    rule = rules.ruleFor(s.substring(valueFrom, valueTo));
+                    keyValueStart = valueFrom;
+                } else {
+                    if (others == null) {
+                        others = new java.util.ArrayList<>(2);
+                    }
+                    others.add(new int[] {valueFrom, valueTo});
+                }
+            }
+            if (selfClosing && rule != null && others != null) {
+                maskAttributes(rule, others);
+            }
+            return keyValueStart < 0 ? null : rule;
+        }
+
+        private Rule maskAttributes(final Rule rule, final java.util.List<int[]> values) {
+            for (int[] value : values) {
+                // значение, уже разобранное как «ключ=значение», не трогаем повторно
+                if (value[0] >= copied) {
+                    apply(rule, value[0], value[1], true);
+                }
+            }
+            return rule;
+        }
+
+        // ---------- номера карты и телефоны ----------
 
         /**
-         * Числа в тексте. Цифры собираются в группы через пробел, дефис или скобки ({@code 8600 1234 5678 1233},
-         * {@code +998 (90) 123-45-67}). Номером карты считается любая непрерывная последовательность групп
-         * из 13–19 цифр с верной контрольной суммой, телефоном — из 12 цифр, начинающаяся с 998. После номера
-         * разбор продолжается со следующей группы, поэтому номер не теряется, если за ним идут другие числа.
+         * Цепочка чисел в тексте: группы цифр через разделители ({@link #isNumberSeparator}: пробелы любого вида,
+         * {@code - ( ) . / _ ,}), без ограничения на число групп. Номер карты — подряд идущие группы из 13–19 цифр
+         * с верной контрольной суммой. Пересекающиеся совпадения объединяются в участок, и у участка скрываются все
+         * цифры, кроме первых 6 и последних 4. Любой номер в цепочке лежит внутри своего участка, и участок начинается
+         * не позже номера и кончается не раньше, поэтому соседние числа (сумма, дата, телефон перед номером) окно не
+         * сдвигают: от номера остаётся не больше первых 6 и последних 4 цифр, как разрешает PCI DSS. Числа вне
+         * участков не трогаются, кроме телефонов {@code 998XXXXXXXXX}.
          */
         private int digits(final int start) {
-            if (start > 0 && isWordChar(s.charAt(start - 1))) {
-                return panInWord(start);
-            }
             boolean plus = s.charAt(start) == '+';
-            if (groupStart == null) {
-                groupStart = new int[MAX_GROUPS];
-                groupEnd = new int[MAX_GROUPS];
-            }
             int groups = 0;
             int i = plus ? start + 1 : start;
-            while (i < n && groups < MAX_GROUPS) {
+            while (i < n) {
                 int g = i;
                 while (i < n && isDigit(s.charAt(i))) {
                     i++;
@@ -328,20 +406,21 @@ public final class LogTextMasker {
                 if (i == g) {
                     break;
                 }
-                if (i < n && isWordChar(s.charAt(i))) {
-                    // число вплотную к букве — часть идентификатора (abc123, 123abc), не номер;
-                    // но номер карты целиком (13–19 цифр с верной суммой) маскируется и так: 8600…1233_x
-                    if (groups == 0) {
-                        return panInWord(g);
-                    }
+                addGroup(groups++, g, i);
+                if (i < n && isLetter(s.charAt(i))) {
+                    // буква вплотную к числу заканчивает цепочку (abc123, 123abc — идентификатор), но цифры до неё
+                    // в неё входят: номер карты перед буквой (8600…1233x) маскируется так же
                     break;
                 }
-                groupStart[groups] = g;
-                groupEnd[groups] = i;
-                groups++;
                 int sep = i;
-                while (sep < n && sep - i < 3 && isNumberSeparator(s.charAt(sep))) {
-                    sep++;
+                int separators = 0;
+                while (sep < n && separators < 3) {
+                    int length = separatorLength(sep);
+                    if (length == 0) {
+                        break;
+                    }
+                    sep += length;
+                    separators++;
                 }
                 if (sep == i || sep >= n || !isDigit(s.charAt(sep))) {
                     break;
@@ -351,60 +430,147 @@ public final class LogTextMasker {
             if (groups == 0) {
                 return start + 1;
             }
+            int chainEnd = groupEnd[groups - 1];
+            int done = 0;
             int first = 0;
             while (first < groups) {
-                int matched = match(groupStart, groupEnd, first, groups, plus && first == 0 ? start : -1);
-                first = matched > first ? matched : first + 1;
+                int last = panEnd(first, groups);
+                if (last < 0) {
+                    first++;
+                    continue;
+                }
+                // участок: этот номер и все номера, которые с ним пересекаются (соседнее число могло дать
+                // ложное совпадение, захватившее начало настоящего номера)
+                for (int inner = first + 1; inner <= last; inner++) {
+                    int innerLast = panEnd(inner, groups);
+                    if (innerLast > last) {
+                        last = innerLast;
+                    }
+                }
+                phones(done, first);
+                maskSpan(first, last);
+                done = last + 1;
+                first = last + 1;
             }
-            return groupEnd[groups - 1];
+            phones(done, groups);
+            return chainEnd;
         }
 
         /**
-         * Ищет номер карты или телефон, начинающийся с группы {@code first}; маскирует его и возвращает индекс
-         * группы после него, или {@code first}, если ничего не найдено.
+         * Длина разделителя групп цифр в позиции {@code at} или 0: символ-разделитель ({@link #isNumberSeparator}),
+         * %-кодированный разделитель ({@code %20}, {@code %2D}, {@code %2F}, {@code %2C}, {@code %2E}, {@code %5F},
+         * {@code %09}) или UTF-8 пробел, прочитанный как Latin-1 (заголовки HTTP: {@code Â} и неразрывный пробел).
          */
-        private int match(final int[] from, final int[] to, final int first, final int groups, final int plusAt) {
+        private int separatorLength(final int at) {
+            char c = s.charAt(at);
+            if (isNumberSeparator(c) || (c >= '\u0080' && c <= '\u009F') || c == '\u00C2' || c == '\u00E2') {
+                return 1;
+            }
+            if (c == '%' && at + 2 < n) {
+                String code = s.substring(at + 1, at + 3).toUpperCase(java.util.Locale.ROOT);
+                if (ENCODED_SEPARATORS.contains(code)) {
+                    return 3;
+                }
+            }
+            return 0;
+        }
+
+        /**
+         * Последняя группа самого длинного номера карты, начинающегося с группы {@code first}, или -1: номер на 19
+         * цифр может содержать в начале номер на 16 с верной суммой, и тогда хвост настоящего номера остался бы открыт.
+         */
+        private int panEnd(final int first, final int groups) {
             int digits = 0;
+            int found = -1;
             for (int last = first; last < groups; last++) {
-                digits += to[last] - from[last];
+                digits += groupEnd[last] - groupStart[last];
                 if (digits > PAN_MAX) {
                     break;
                 }
-                if (digits >= PAN_MIN && luhn(s, from[first], to[last])) {
-                    replace(from[first], to[last], maskDigits(s.substring(from[first], to[last]), PAN_HEAD, TAIL));
-                    return last + 1;
-                }
-                if (digits == PHONE_DIGITS && s.startsWith("998", from[first])) {
-                    replace(from[first], to[last], maskDigits(s.substring(from[first], to[last]), 0, TAIL));
-                    return last + 1;
+                if (digits >= PAN_MIN && luhnGroups(first, last)) {
+                    found = last;
                 }
             }
-            return first;
+            return found;
+        }
+
+        /** Контрольная сумма по цифрам групп (цифры внутри разделителя вроде %20 не считаются). */
+        private boolean luhnGroups(final int first, final int last) {
+            int sum = 0;
+            boolean doubleIt = false;
+            for (int g = last; g >= first; g--) {
+                for (int k = groupEnd[g] - 1; k >= groupStart[g]; k--) {
+                    int d = s.charAt(k) - '0';
+                    if (doubleIt) {
+                        d = d * 2 > 9 ? d * 2 - 9 : d * 2;
+                    }
+                    sum += d;
+                    doubleIt = !doubleIt;
+                }
+            }
+            return sum % 10 == 0;
         }
 
         /**
-         * Цифры вплотную к букве или «_» (N8600…, 8600…_x, 8600…phone): обычно это идентификатор и не трогается,
-         * но непрерывная последовательность из 13–19 цифр с верной контрольной суммой маскируется как карта.
+         * Скрывает цифры групп {@code headGroup..tailGroup}, кроме первых 6 и последних 4; разделители остаются.
          */
-        private int panInWord(final int from) {
-            int end = from;
-            while (end < n && isDigit(s.charAt(end))) {
-                end++;
+        private void maskSpan(final int headGroup, final int tailGroup) {
+            int from = groupStart[headGroup];
+            int to = groupEnd[tailGroup];
+            int total = 0;
+            for (int g = headGroup; g <= tailGroup; g++) {
+                total += groupEnd[g] - groupStart[g];
             }
-            int length = end - from;
-            if (length >= PAN_MIN && length <= PAN_MAX && luhn(s, from, end)) {
-                replace(from, end, maskDigits(s.substring(from, end), PAN_HEAD, TAIL));
-                return end;
+            // цифры групп по порядку; разделители (в том числе %20) копируются как есть
+            StringBuilder masked = new StringBuilder(s.substring(from, to));
+            int seen = 0;
+            for (int g = headGroup; g <= tailGroup; g++) {
+                for (int k = groupStart[g]; k < groupEnd[g]; k++) {
+                    if (seen >= PAN_HEAD && seen < total - TAIL) {
+                        masked.setCharAt(k - from, '*');
+                    }
+                    seen++;
+                }
             }
-            return skipWord(from);
+            replace(from, to, masked.toString());
         }
 
-        private int skipWord(final int from) {
-            int i = from;
-            while (i < n && (isWordChar(s.charAt(i)) || isDigit(s.charAt(i)))) {
-                i++;
+        /** Телефоны 998XXXXXXXXX среди групп {@code from..to-1}: остаются последние 4 цифры. */
+        private void phones(final int from, final int groups) {
+            int first = from;
+            while (first < groups) {
+                int digits = 0;
+                int matched = -1;
+                for (int last = first; last < groups; last++) {
+                    digits += groupEnd[last] - groupStart[last];
+                    if (digits > PHONE_DIGITS) {
+                        break;
+                    }
+                    if (digits == PHONE_DIGITS && s.startsWith("998", groupStart[first])) {
+                        matched = last;
+                        break;
+                    }
+                }
+                if (matched >= 0) {
+                    replace(groupStart[first], groupEnd[matched],
+                        maskDigits(s.substring(groupStart[first], groupEnd[matched]), 0, TAIL));
+                    first = matched + 1;
+                } else {
+                    first++;
+                }
             }
-            return Math.max(i, from + 1);
+        }
+
+        private void addGroup(final int index, final int from, final int to) {
+            if (groupStart == null) {
+                groupStart = new int[INITIAL_GROUPS];
+                groupEnd = new int[INITIAL_GROUPS];
+            } else if (index == groupStart.length) {
+                groupStart = java.util.Arrays.copyOf(groupStart, index * 2);
+                groupEnd = java.util.Arrays.copyOf(groupEnd, index * 2);
+            }
+            groupStart[index] = from;
+            groupEnd[index] = to;
         }
 
         // ---------- Bearer ----------
@@ -455,7 +621,7 @@ public final class LogTextMasker {
         while (start <= path.length()) {
             int slash = path.indexOf('/', start);
             int end = slash < 0 ? path.length() : slash;
-            String segment = path.substring(start, end);
+            String segment = decodedIfMasked(path.substring(start, end));
             // номер карты оставляем узнаваемым (первые 6 и последние 4), прочие длинные числа скрываем целиком
             result.append(isPan(segment) ? maskPan(segment) : segment.length() >= 9 && isDigits(segment) ? HIDDEN : segment);
             if (slash < 0) {
@@ -465,6 +631,47 @@ public final class LogTextMasker {
             start = slash + 1;
         }
         return result.toString();
+    }
+
+    /**
+     * Сегмент пути с %-кодированием ({@code 8600%201234%205678%201233}) маскируется в декодированном виде: так
+     * его пишет RestTemplate после {@code encode()}. Если маскеру нечего скрыть, сегмент остаётся как был.
+     */
+    private static String decodedIfMasked(final String segment) {
+        if (segment.indexOf('%') < 0) {
+            return segment;
+        }
+        String decoded = percentDecode(segment);
+        if (decoded == null) {
+            return segment;
+        }
+        String masked = mask(decoded);
+        if (masked.equals(decoded) && !isPan(decoded) && !(decoded.length() >= 9 && isDigits(decoded))) {
+            return segment;
+        }
+        String result = isPan(decoded) ? maskPan(decoded) : decoded.length() >= 9 && isDigits(decoded) ? HIDDEN : masked;
+        return result.replace("%", "%25").replace(" ", "%20").replace("/", "%2F");
+    }
+
+    private static String percentDecode(final String text) {
+        java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream(text.length());
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (c == '%' && i + 2 < text.length()) {
+                int hi = Character.digit(text.charAt(i + 1), 16);
+                int lo = Character.digit(text.charAt(i + 2), 16);
+                if (hi < 0 || lo < 0) {
+                    return null;
+                }
+                bytes.write(hi * 16 + lo);
+                i += 2;
+            } else if (c < 0x80) {
+                bytes.write(c);
+            } else {
+                return null;
+            }
+        }
+        return bytes.toString(java.nio.charset.StandardCharsets.UTF_8);
     }
 
     // ---------- маскирование значений, общее для текста и JSON ----------
@@ -630,13 +837,18 @@ public final class LogTextMasker {
         return count;
     }
 
-    private static boolean isNumberSeparator(final char c) {
-        return c == ' ' || c == '-' || c == '(' || c == ')' || c == '.';
+    /**
+     * Разделитель групп цифр: любой пробельный символ (в том числе неразрывный пробел, узкий неразрывный, табуляция),
+     * {@code - ( ) . / _ ,}. Номер карты пишут как угодно: 8600 1234…, 8600-1234…, 8600/1234…, 8600_1234…
+     */
+    static boolean isNumberSeparator(final char c) {
+        return c == ' ' || c == '-' || c == '(' || c == ')' || c == '.' || c == '/' || c == '_' || c == ','
+            || Character.isWhitespace(c) || Character.isSpaceChar(c);
     }
 
-    /** Буква латиницы или «_»: число вплотную к ним — идентификатор. Кириллица номер не скрывает (карта8600…). */
-    private static boolean isWordChar(final char c) {
-        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_';
+    /** Буква (не «_»): число вплотную к ней — часть идентификатора. Кириллица номер не скрывает (карта8600…). */
+    private static boolean isLetter(final char c) {
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
     }
 
     private static boolean isKeyChar(final char c) {

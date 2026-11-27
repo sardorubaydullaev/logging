@@ -130,10 +130,14 @@ public final class JsonBodyMasker {
         }
     }
 
-    /** Есть ли в теле поле value/val — только тогда нужен первый проход. */
+    /**
+     * Есть ли в теле поле value/val — только тогда нужен первый проход. Имя может быть записано через \\u-escape
+     * ({@code "\\u0076alue"}), поэтому любой escape в начале строки тоже требует первого прохода.
+     */
     private static boolean mentionsValueField(final byte[] data, final int length) {
         for (int i = 0; i + 4 < length; i++) {
-            if (data[i] == '"' && (data[i + 1] | 0x20) == 'v' && (data[i + 2] | 0x20) == 'a' && (data[i + 3] | 0x20) == 'l') {
+            if (data[i] == '"' && ((data[i + 1] | 0x20) == 'v' && (data[i + 2] | 0x20) == 'a' && (data[i + 3] | 0x20) == 'l'
+                || data[i + 1] == '\\' && data[i + 2] == 'u')) {
                 return true;
             }
         }
@@ -212,8 +216,25 @@ public final class JsonBodyMasker {
             generator.writeString(LogTextMasker.mask(parser.getText(), rules));
         } else if (token == JsonToken.VALUE_NUMBER_INT && LogTextMasker.isPan(parser.getText())) {
             generator.writeString(LogTextMasker.maskPan(parser.getText()));
+        } else if (token == JsonToken.VALUE_NUMBER_FLOAT && LogTextMasker.isPan(integralDigits(parser.getText()))) {
+            // номер карты числом с точкой или в экспоненте: 8600123456781233.0, 8.600123456781233E15
+            generator.writeString(LogTextMasker.maskPan(integralDigits(parser.getText())));
         } else {
             generator.copyCurrentEvent(parser);
+        }
+    }
+
+    /** Целое значение числа с плавающей точкой цифрами, если оно целое и не больше 19 цифр, иначе пустая строка. */
+    static String integralDigits(final String number) {
+        try {
+            java.math.BigDecimal value = new java.math.BigDecimal(number);
+            if (value.signum() <= 0 || value.precision() - value.scale() > 19) {
+                return "";
+            }
+            java.math.BigDecimal integral = value.stripTrailingZeros();
+            return integral.scale() <= 0 ? integral.toPlainString() : "";
+        } catch (NumberFormatException | ArithmeticException e) {
+            return "";
         }
     }
 
