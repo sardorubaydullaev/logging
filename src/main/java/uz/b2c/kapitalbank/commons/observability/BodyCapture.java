@@ -70,6 +70,16 @@ final class BodyCapture {
         }
     }
 
+    /** Байты, которые прошли мимо захвата (буфер уже полон): учитываются только в {@link #total()}. */
+    void skip(final long length) {
+        total += Math.max(0, length);
+    }
+
+    /** Захват полон: дальше байты только считаются. */
+    boolean full() {
+        return size >= limit;
+    }
+
     void reset() {
         size = 0;
         total = 0;

@@ -28,7 +28,9 @@ class SecondReviewFindingsTest {
             .isEqualTo("transfer 860012******1233 1000000 UZS");
         assertThat(LogTextMasker.mask("cards 4111111111111111 5555555555554444", rules))
             .isEqualTo("cards 411111******1111 555555******4444");
-        assertThat(LogTextMasker.mask("pan 4111 1111 1111 1111 2024", rules)).isEqualTo("pan 4111 11** **** 1111 2024");
+        // «1111 1111 1111 2024» — тоже номер с верной суммой: пересекающиеся совпадения скрываются одним участком,
+        // от любого из них остаются не больше первых 6 и последних 4 цифр (rc6)
+        assertThat(LogTextMasker.mask("pan 4111 1111 1111 1111 2024", rules)).isEqualTo("pan 4111 11** **** **** 2024");
         assertThat(LogTextMasker.mask("phone 998901234567 100", rules)).isEqualTo("phone ********4567 100");
         assertThat(LogTextMasker.mask("tel +998 (90) 123-45-67", rules)).doesNotContain("123");
         assertThat(LogTextMasker.mask("карта8600123456781233", rules)).isEqualTo("карта860012******1233");

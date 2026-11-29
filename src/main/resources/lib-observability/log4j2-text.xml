@@ -1,12 +1,14 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
   lib-observability, формат TEXT: читаемые строки для локального запуска (lib.observability.log.format=text).
-  В кластере не используется: агент разбирает только JSON. Сообщения маскируются так же, как в JSON (%maskedMsg).
+  В кластере не используется: агент разбирает только JSON. Сообщения и исключения маскируются так же, как в JSON
+  (%maskedMsg, %maskedEx); встроенный вывод исключений PatternLayout отключён — он печатал стек без маскирования.
 -->
 <Configuration status="warn" name="lib-observability-text">
     <Appenders>
         <Console name="stdout" target="SYSTEM_OUT">
-            <PatternLayout pattern="%d{HH:mm:ss.SSS} %highlight{%-5p} [%X{traceId},%X{correlationId}] [%t] %c{1.} - %maskedMsg%n"/>
+            <PatternLayout alwaysWriteExceptions="false"
+                           pattern="%d{HH:mm:ss.SSS} %highlight{%-5p} [%X{traceId},%X{correlationId}] [%t] %c{1.} - %maskedMsg%maskedEx%n"/>
         </Console>
     </Appenders>
     <Loggers>

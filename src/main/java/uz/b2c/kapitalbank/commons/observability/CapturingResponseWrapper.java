@@ -6,14 +6,20 @@ import jakarta.servlet.http.HttpServletResponse;
 import jakarta.servlet.http.HttpServletResponseWrapper;
 
 import java.io.IOException;
-import java.io.OutputStreamWriter;
 import java.io.PrintWriter;
+import java.io.UnsupportedEncodingException;
+import java.io.Writer;
+import java.nio.CharBuffer;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 
 /**
  * Пишет ответ клиенту сразу, без буферизации всего тела, и попутно запоминает первые байты для лога.
  * В отличие от ContentCachingResponseWrapper, ответ не копится в памяти целиком до конца запроса.
+ * <p>
+ * Собственных буферов у обёртки нет: и поток, и writer пишут прямо в объекты контейнера, поэтому {@code reset()},
+ * {@code resetBuffer()} и {@code sendError()} отменяют ровно то, что отменили бы без библиотеки, а захват для лога
+ * сбрасывается вместе с ними.
  */
 final class CapturingResponseWrapper extends HttpServletResponseWrapper {
 
@@ -92,12 +98,15 @@ final class CapturingResponseWrapper extends HttpServletResponseWrapper {
     public void sendError(final int status) throws IOException {
         errorSent = true;
         super.sendError(status);
+        // контейнер отбрасывает несброшенное тело: в лог идёт то, что получит клиент
+        capture.reset();
     }
 
     @Override
     public void sendError(final int status, final String message) throws IOException {
         errorSent = true;
         super.sendError(status, message);
+        capture.reset();
     }
 
     @Override
@@ -111,11 +120,21 @@ final class CapturingResponseWrapper extends HttpServletResponseWrapper {
     @Override
     public PrintWriter getWriter() throws IOException {
         if (writer == null) {
-            String encoding = getCharacterEncoding();
-            Charset charset = encoding == null ? StandardCharsets.ISO_8859_1 : Charset.forName(encoding);
-            writer = new PrintWriter(new OutputStreamWriter(getOutputStream(), charset));
+            // writer контейнера: его буфер и правила (reset, getOutputStream после getWriter) остаются как без
+            // библиотеки; в захват для лога пишутся те же символы в кодировке ответа
+            PrintWriter container = super.getWriter();
+            writer = new PrintWriter(new TeeWriter(container, capture, charsetOf(getCharacterEncoding())), false);
         }
         return writer;
+    }
+
+    private static Charset charsetOf(final String encoding) throws UnsupportedEncodingException {
+        try {
+            return encoding == null ? StandardCharsets.ISO_8859_1 : Charset.forName(encoding);
+        } catch (IllegalArgumentException e) {
+            // контейнер уже выдал writer, значит кодировку он знает; для захвата — как Tomcat при неизвестной
+            throw new UnsupportedEncodingException(encoding);
+        }
     }
 
     @Override
@@ -140,12 +159,76 @@ final class CapturingResponseWrapper extends HttpServletResponseWrapper {
     }
 
     /**
-     * Дописывает в поток то, что осталось в буфере нашего PrintWriter. Вызывается фильтром в конце запроса,
-     * иначе ответ, записанный через getWriter() без flush, потерялся бы.
+     * Раньше дописывал буфер собственного writer. Буфера больше нет — writer пишет прямо в контейнер, который сам
+     * отправит остаток в конце запроса; метод оставлен пустым, чтобы не коммитить ответ раньше контейнера.
      */
     void flushWriter() {
-        if (writer != null) {
-            writer.flush();
+        // буфера нет
+    }
+
+    /** Writer, который пишет в writer контейнера и копирует символы в захват для лога. */
+    private static final class TeeWriter extends Writer {
+
+        private static final Charset UTF_8 = StandardCharsets.UTF_8;
+
+        private final PrintWriter delegate;
+        private final BodyCapture capture;
+        private final Charset charset;
+
+        TeeWriter(final PrintWriter delegate, final BodyCapture capture, final Charset charset) {
+            this.delegate = delegate;
+            this.capture = capture;
+            this.charset = charset;
+        }
+
+        @Override
+        public void write(final char[] buffer, final int offset, final int length) {
+            delegate.write(buffer, offset, length);
+            capture(CharBuffer.wrap(buffer, offset, length));
+        }
+
+        @Override
+        public void write(final String text, final int offset, final int length) {
+            delegate.write(text, offset, length);
+            capture(CharBuffer.wrap(text, offset, offset + length));
+        }
+
+        private void capture(final CharBuffer chars) {
+            if (capture.full()) {
+                // захват полон: только счёт байт, без копий
+                capture.skip(UTF_8.equals(charset) ? utf8Length(chars) : chars.remaining());
+                return;
+            }
+            java.nio.ByteBuffer bytes = charset.encode(chars);
+            capture.write(bytes.array(), bytes.arrayOffset() + bytes.position(), bytes.remaining());
+        }
+
+        private static long utf8Length(final CharSequence chars) {
+            long bytes = 0;
+            for (int i = 0; i < chars.length(); i++) {
+                char c = chars.charAt(i);
+                if (c < 0x80) {
+                    bytes++;
+                } else if (c < 0x800) {
+                    bytes += 2;
+                } else if (Character.isHighSurrogate(c)) {
+                    bytes += 4;
+                    i++;
+                } else {
+                    bytes += 3;
+                }
+            }
+            return bytes;
+        }
+
+        @Override
+        public void flush() {
+            delegate.flush();
+        }
+
+        @Override
+        public void close() {
+            delegate.close();
         }
     }
 

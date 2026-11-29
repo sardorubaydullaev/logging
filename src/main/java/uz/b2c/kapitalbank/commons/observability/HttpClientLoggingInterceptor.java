@@ -143,7 +143,7 @@ public class HttpClientLoggingInterceptor implements ClientHttpRequestIntercepto
                 sink.log(level, buildMessage(request, body, bodies, status, response, failure,
                     TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start)));
             }
-        } catch (RuntimeException e) {
+        } catch (RuntimeException | LinkageError | AssertionError e) {
             // вызывается и из close() ответа: сбой логирования не должен подменять результат вызова
             StatusLogger.getLogger().warn("HTTP out logging failed", e);
         }
@@ -161,7 +161,7 @@ public class HttpClientLoggingInterceptor implements ClientHttpRequestIntercepto
         String target = origin + LogTextMasker.maskPath(uri.getRawPath());
         String query = HttpLogSettings.redactQuery(uri.getRawQuery());
         String outcome = failure != null ? "FAILED (" + failure.getClass().getSimpleName() + ")" : String.valueOf(status);
-        String summary = "HTTP out " + request.getMethod() + " " + target + " -> " + outcome + " in " + durationMs + " ms";
+        String summary = "HTTP out " + HttpServerLoggingFilter.summaryMethod(request.getMethod().name()) + " " + target + " -> " + outcome + " in " + durationMs + " ms";
         HttpHeaders headers = request.getHeaders();
         String method = request.getMethod().name();
 

@@ -146,7 +146,23 @@ final class CapturingRequestWrapper extends HttpServletRequestWrapper {
         if (form != null) {
             return formBody();
         }
-        return capture.size() > 0 ? parseForm(capture.buffer(), capture.size()) : null;
+        if (capture.size() == 0) {
+            return null;
+        }
+        int usable = capture.size();
+        if (capture.truncated()) {
+            // захват оборван на лимите: последняя пара может быть разрезана (часть номера карты), в лог не идёт
+            byte[] data = capture.buffer();
+            while (usable > 0 && data[usable - 1] != '&') {
+                usable--;
+            }
+        }
+        return usable > 0 ? parseForm(capture.buffer(), usable) : null;
+    }
+
+    /** Форма в логе неполная: тело больше лимита захвата, и приложение читало его сырым. */
+    boolean formTruncated() {
+        return form == null && capture.truncated();
     }
 
     /** Параметры из тела формы, разобранные один раз — и для приложения, и для лога. */
@@ -176,7 +192,13 @@ final class CapturingRequestWrapper extends HttpServletRequestWrapper {
     public BufferedReader getReader() throws IOException {
         if (reader == null) {
             String encoding = getCharacterEncoding();
-            Charset charset = encoding == null ? StandardCharsets.UTF_8 : Charset.forName(encoding);
+            Charset charset;
+            try {
+                charset = encoding == null ? StandardCharsets.UTF_8 : Charset.forName(encoding);
+            } catch (IllegalArgumentException e) {
+                // как контейнер без библиотеки: неизвестная кодировка — UnsupportedEncodingException
+                throw new java.io.UnsupportedEncodingException(encoding);
+            }
             reader = new BufferedReader(new InputStreamReader(getInputStream(), charset));
         }
         return reader;
@@ -227,8 +249,7 @@ final class CapturingRequestWrapper extends HttpServletRequestWrapper {
 
     private Map<String, String[]> parseForm(final byte[] data, final int length) {
         String encoding = getCharacterEncoding();
-        Charset charset = encoding != null && Charset.isSupported(encoding)
-            ? Charset.forName(encoding) : StandardCharsets.ISO_8859_1;
+        Charset charset = encoding == null ? StandardCharsets.ISO_8859_1 : HttpLogSettings.decoding(encoding);
         return HttpLogSettings.parseForm(data, length, charset);
     }
 

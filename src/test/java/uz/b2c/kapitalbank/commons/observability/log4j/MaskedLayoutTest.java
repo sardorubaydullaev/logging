@@ -68,6 +68,16 @@ class MaskedLayoutTest {
         assertThat(out).contains("card pan=860012******1233").doesNotContain(PAN);
     }
 
+    @Test
+    void textConfigMasksExceptions() {
+        // ревью 2026-11-27 (N1): PatternLayout печатал стек исключения без маскирования
+        String out = runWith("classpath:lib-observability/log4j2-text.xml",
+            logger -> logger.error("failed", new IllegalStateException("card " + PAN + " cvv=123")));
+
+        assertThat(out).contains("java.lang.IllegalStateException: card 860012******1233 cvv=***")
+            .contains("at uz.b2c.kapitalbank").doesNotContain(PAN).doesNotContain("cvv=123");
+    }
+
     private static String runWith(final String config, final java.util.function.Consumer<Logger> body) {
         PrintStream original = System.out;
         ByteArrayOutputStream buffer = new ByteArrayOutputStream();

@@ -80,6 +80,34 @@ class LegacyKafkaFormatTest {
         assertThat(actual.keySet()).containsExactlyElementsOf(iterable(golden.fieldNames()));
     }
 
+    @Test
+    void lightweightQueueCopyRendersTheSameKafkaRecord() throws Exception {
+        // очередь Kafka держит лёгкую копию HTTP-записи (LegacyKafkaRewritePolicy): вывод в топик тот же
+        JsonTemplateLayout layout = JsonTemplateLayout.newBuilder()
+            .setConfiguration(new DefaultConfiguration())
+            .setEventTemplateUri("classpath:lib-observability/layout-legacy-kafka.json")
+            .setMaxStringLength(5000)
+            .build();
+        HttpLogProperties properties = new HttpLogProperties();
+        properties.setMaxBodyBytes(65536);
+        HttpServerLoggingFilterTest.RecordingSink sink = new HttpServerLoggingFilterTest.RecordingSink();
+        String big = "{\"description\":\"" + "Ошибка ".repeat(4000) + "\"}";
+        MockHttpServletRequest request = request("/api/v1/contract-in/7");
+        request.setContent(big.getBytes(StandardCharsets.UTF_8));
+        new HttpServerLoggingFilter(new HttpLogSettings(properties), sink).doFilter(request, new MockHttpServletResponse(),
+            (req, res) -> {
+                req.getInputStream().readAllBytes();
+                ((HttpServletResponse) res).setStatus(500);
+                res.setContentType("application/json");
+                res.getOutputStream().write(big.getBytes(StandardCharsets.UTF_8));
+            });
+        LogEvent original = httpEvent("observability.http.in", sink);
+        LogEvent queued = uz.b2c.kapitalbank.commons.observability.log4j.LegacyKafkaRewritePolicy.create(5000).rewrite(original);
+        assertThat(queued.getMessage()).isNotSameAs(original.getMessage());
+        assertThat(((HttpLogMessage) queued.getMessage()).getData()).isEmpty();
+        assertThat(layout.toSerializable(queued)).isEqualTo(layout.toSerializable(original));
+    }
+
     private static List<String> iterable(final java.util.Iterator<String> names) {
         List<String> result = new ArrayList<>();
         names.forEachRemaining(result::add);

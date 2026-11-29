@@ -117,6 +117,9 @@ public final class MaskingRules {
         "date", "time", "datetime", "timestamp", "id", "status", "state", "service", "helper", "path", "type", "mode",
         "required", "enabled", "method", "result");
 
+    private static final Set<String> PIN_DETAIL_LAST = Set.of("number", "no", "num", "code", "value", "hash", "block",
+        "data", "enc", "encrypted");
+
     /** Слова документа и детали, при которых поле документа скрывается: documentSeria, docIssueDate, docGivePlace. */
     private static final Set<String> DOC_WORDS = Set.of("doc", "docs", "document", "documents", "identity");
     private static final Set<String> DOC_DETAIL_LAST = Set.of("number", "no", "num", "seria", "series", "serial", "place");
@@ -352,7 +355,8 @@ public final class MaskingRules {
         String joined = words.size() == 1 ? last : String.join("", words);
         Rule rule = null;
         if (anyIn(words, HIDE_ANYWHERE) && !businessAuthorization(words, last) || HIDE_LAST.contains(last)
-            || HIDE_LAST.contains(joined) || (pair != null && HIDE_LAST_PAIR.contains(pair)) || documentDetail(words, last)) {
+            || HIDE_LAST.contains(joined) || (pair != null && HIDE_LAST_PAIR.contains(pair)) || documentDetail(words, last)
+            || pinDetail(words, last) || cardExpiry(words, last)) {
             rule = Rule.HIDE;
         } else if (PAN_LAST.contains(last) || PAN_LAST.contains(joined)
             || (pair != null && PAN_LAST_PAIR.contains(pair))) {
@@ -374,6 +378,16 @@ public final class MaskingRules {
             rule = Rule.CODE;
         }
         return rule;
+    }
+
+    /** PIN под любым именем: pinNumber, pin_number, pinCode, pinValue, pinHash, pinBlock (ревью 2026-11-27). */
+    private static boolean pinDetail(final List<String> words, final String last) {
+        return words.size() > 1 && words.contains("pin") && PIN_DETAIL_LAST.contains(last);
+    }
+
+    /** Срок карты сокращённо: cardExp, card_exp. Одиночное exp — срок токена (JWT), не карта. */
+    private static boolean cardExpiry(final List<String> words, final String last) {
+        return words.size() > 1 && "exp".equals(last) && words.contains("card");
     }
 
     private static boolean anyIn(final List<String> words, final Set<String> set) {

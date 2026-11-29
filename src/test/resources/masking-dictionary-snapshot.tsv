@@ -4209,3 +4209,13 @@ writer	-
 x509	-
 xAuthorization	HIDE
 xsltSource	-
+pinNumber	HIDE
+pin_number	HIDE
+cardExp	HIDE
+card_exp	HIDE
+pinHash	HIDE
+pinValue	HIDE
+pinData	HIDE
+pinflNumber	HIDE
+pinCount	-
+pinAttempts	-

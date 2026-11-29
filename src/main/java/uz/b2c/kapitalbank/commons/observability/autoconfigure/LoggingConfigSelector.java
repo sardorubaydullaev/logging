@@ -30,8 +30,11 @@ public class LoggingConfigSelector implements EnvironmentPostProcessor, Ordered 
     static final String JSON_AND_KAFKA = "classpath:lib-observability/log4j2-json-kafka.xml";
     static final String TEXT = "classpath:lib-observability/log4j2-text.xml";
     static final String KAFKA_DEFAULTS = "libObservabilityKafkaDefaults";
+    static final String BANNER_DEFAULTS = "libObservabilityBannerDefaults";
     static final String KAFKA_SERVERS = "logging.appender.kafka.bootstrap.servers";
     static final String LOGBACK = "ch.qos.logback.classic.LoggerContext";
+    /** Сколько ждать DNS для адресов Kafka при старте. */
+    static final long DNS_TIMEOUT_MS = 2000;
     static final java.util.Set<String> SASL_MECHANISMS = java.util.Set.of(
         "PLAIN", "SCRAM-SHA-256", "SCRAM-SHA-512", "GSSAPI", "OAUTHBEARER");
 
@@ -49,8 +52,16 @@ public class LoggingConfigSelector implements EnvironmentPostProcessor, Ordered 
 
     private final Log log;
 
+    /** Класс, по которому узнаётся Logback; в тестах подменяется. */
+    private final String logbackClass;
+
     public LoggingConfigSelector(final DeferredLogFactory logFactory) {
+        this(logFactory, LOGBACK);
+    }
+
+    LoggingConfigSelector(final DeferredLogFactory logFactory, final String logbackClass) {
         this.log = logFactory.getLog(LoggingConfigSelector.class);
+        this.logbackClass = logbackClass;
     }
 
     @Override
@@ -70,12 +81,16 @@ public class LoggingConfigSelector implements EnvironmentPostProcessor, Ordered 
                 + " маскирование ПДн в строках лога в этом режиме не работает");
             return;
         }
-        if (isPresent(LOGBACK)) {
-            // Spring Boot выбирает Logback, если он на classpath, и упал бы на XML для log4j2
-            log.error("lib-observability: в сервисе остался Logback (spring-boot-starter-logging не исключён),"
-                + " конфигурация логов библиотеки не применяется. Исключите spring-boot-starter-logging в build.gradle");
-            return;
+        if (isPresent(logbackClass)) {
+            // Logback на classpath: SLF4J мог выбрать его, и сервис писал бы логи без маскирования ПДн и не в формате
+            // контракта. Сервис, который не стартовал, лучше сервиса, который пишет номера карт (ревью 2026-11-27).
+            throw new IllegalStateException("lib-observability: в сервисе остался Logback (" + origin(logbackClass)
+                + "): логи писались бы без маскирования ПДн. Исключите spring-boot-starter-logging в build.gradle"
+                + " (configurations { all*.exclude group: 'org.springframework.boot', module: 'spring-boot-starter-logging' })"
+                + " или, если это осознанно, выключите логи библиотеки: LIB_OBSERVABILITY_LOG_ENABLED=false");
         }
+        // служебные сообщения log4j — в stderr JSON-строкой и с маскированием (пароль Kafka, не-JSON в stdout)
+        uz.b2c.kapitalbank.commons.observability.log4j.MaskingStatusListener.register();
         // Библиотека отвечает за формат и маскирование логов, поэтому её конфигурация главнее logging.config
         // сервиса: при замене старой библиотеки новой ничего в сервисе править не нужно. Вернуть свою
         // конфигурацию сервис может только явно: LIB_OBSERVABILITY_LOG_ENABLED=false.
@@ -91,7 +106,21 @@ public class LoggingConfigSelector implements EnvironmentPostProcessor, Ordered 
         }
         environment.getPropertySources().addLast(new MapPropertySource(KAFKA_DEFAULTS, KAFKA_PROPERTIES));
         if (output == ObservabilityProperties.Output.STDOUT_AND_KAFKA) {
-            warnOnSaslMismatch(environment);
+            String servers = environment.getProperty(KAFKA_SERVERS, "");
+            if (!anyResolvable(servers, DNS_TIMEOUT_MS)) {
+                // клиент Kafka бросает исключение, если ни одно имя не резолвится, и Spring Boot не стартует:
+                // сбой DNS или опечатка в адресе побочного канала логов не должны ронять сервис
+                output = ObservabilityProperties.Output.STDOUT;
+                log.warn("lib-observability: ни один адрес Kafka не резолвится (" + servers + "),"
+                    + " логи пишутся только в stdout; Kafka включится после перезапуска сервиса");
+            } else {
+                warnOnSaslMismatch(environment);
+            }
+        }
+        if (format == ObservabilityProperties.Format.JSON) {
+            // stdout — одна JSON-запись на строку: баннер Spring Boot ломал бы разбор в Vector (сервис может вернуть его)
+            environment.getPropertySources().addLast(new MapPropertySource(BANNER_DEFAULTS,
+                Map.of("spring.main.banner-mode", "off")));
         }
         String location = select(output, format);
         environment.getPropertySources().addFirst(new MapPropertySource(PROPERTY_SOURCE, Map.of(LOGGING_CONFIG, location)));
@@ -118,8 +147,73 @@ public class LoggingConfigSelector implements EnvironmentPostProcessor, Ordered 
         }
     }
 
+    /**
+     * Резолвится ли хотя бы одно имя из bootstrap.servers за {@code timeoutMs}. Клиент Kafka (до KIP-909, Kafka 4.x)
+     * падает в конструкторе, если не резолвится ни одно. Поиск идёт параллельно и не дольше тайм-аута, чтобы
+     * медленный DNS не задерживал старт.
+     */
+    static boolean anyResolvable(final String servers, final long timeoutMs) {
+        java.util.List<String> hosts = new java.util.ArrayList<>();
+        for (String server : servers.split(",")) {
+            String host = server.trim();
+            int scheme = host.indexOf("://");
+            if (scheme >= 0) {
+                host = host.substring(scheme + 3);
+            }
+            if (host.startsWith("[")) {
+                int end = host.indexOf(']');
+                host = end > 0 ? host.substring(1, end) : host;
+            } else if (host.lastIndexOf(':') > 0 && host.indexOf(':') == host.lastIndexOf(':')) {
+                host = host.substring(0, host.lastIndexOf(':'));
+            }
+            if (!host.isEmpty()) {
+                hosts.add(host);
+            }
+        }
+        if (hosts.isEmpty()) {
+            return false;
+        }
+        java.util.concurrent.CompletableFuture<Boolean> any = new java.util.concurrent.CompletableFuture<>();
+        java.util.concurrent.atomic.AtomicInteger left = new java.util.concurrent.atomic.AtomicInteger(hosts.size());
+        for (String host : hosts) {
+            Thread lookup = new Thread(() -> {
+                try {
+                    java.net.InetAddress.getAllByName(host);
+                    any.complete(true);
+                } catch (java.net.UnknownHostException | SecurityException e) {
+                    if (left.decrementAndGet() == 0) {
+                        any.complete(false);
+                    }
+                }
+            }, "lib-observability-kafka-dns");
+            lookup.setDaemon(true);
+            lookup.start();
+        }
+        try {
+            return any.get(timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS);
+        } catch (java.util.concurrent.TimeoutException e) {
+            return false;
+        } catch (java.util.concurrent.ExecutionException e) {
+            return false;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return false;
+        }
+    }
+
     static boolean kafkaConfigured(final ConfigurableEnvironment environment) {
         return environment.containsProperty("LOGGING_KAFKA_SERVERS") || environment.containsProperty(KAFKA_SERVERS);
+    }
+
+    /** Откуда класс: jar, который его принёс, — чтобы было видно, какая зависимость тянет Logback. */
+    static String origin(final String className) {
+        try {
+            Class<?> type = ClassUtils.forName(className, LoggingConfigSelector.class.getClassLoader());
+            java.security.CodeSource source = type.getProtectionDomain().getCodeSource();
+            return source == null || source.getLocation() == null ? className : source.getLocation().toString();
+        } catch (ClassNotFoundException | LinkageError | SecurityException e) {
+            return className;
+        }
     }
 
     static boolean isPresent(final String className) {

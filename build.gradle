@@ -7,7 +7,7 @@ plugins {
 group = 'uz.b2c.kapitalbank.commons'
 // 1.x — логи в stdout и в прежний Kafka-топик; 2.0 — только stdout, когда логи собирает Vector (ломающее изменение).
 // Пилот на одном сервисе — release candidate; после пилота 1.0.0.
-version = '1.0.0-rc5'
+version = '1.0.0-rc6'
 
 java {
     toolchain {

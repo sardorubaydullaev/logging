@@ -23,10 +23,41 @@ class LoggingConfigSelectorTest {
 
     @Test
     void defaultInVersion1KeepsKafkaDeliveryWhenKafkaIsConfigured() {
-        assertThat(select(new MockEnvironment().withProperty("LOGGING_KAFKA_SERVERS", "kafka:9092")))
+        assertThat(select(new MockEnvironment().withProperty("LOGGING_KAFKA_SERVERS", "localhost:9092")))
             .isEqualTo(LoggingConfigSelector.JSON_AND_KAFKA);
-        assertThat(select(new MockEnvironment().withProperty("logging.appender.kafka.bootstrap.servers", "kafka:9092")))
+        assertThat(select(new MockEnvironment().withProperty("logging.appender.kafka.bootstrap.servers", "localhost:9092")))
             .isEqualTo(LoggingConfigSelector.JSON_AND_KAFKA);
+    }
+
+    @Test
+    void logbackOnClasspathStopsStartupWithAHint() {
+        // ревью 2026-11-27 (C-H6): с Logback сервис молча писал бы логи без маскирования
+        MockEnvironment environment = new MockEnvironment();
+        org.assertj.core.api.Assertions.assertThatThrownBy(() ->
+                new LoggingConfigSelector(new DeferredLogs(), "java.lang.String")
+                    .postProcessEnvironment(environment, new SpringApplication()))
+            .isInstanceOf(IllegalStateException.class)
+            .hasMessageContaining("Logback").hasMessageContaining("spring-boot-starter-logging")
+            .hasMessageContaining("LIB_OBSERVABILITY_LOG_ENABLED=false");
+        // осознанно выключенные логи библиотеки — сервис стартует со своим Logback
+        MockEnvironment disabled = new MockEnvironment().withProperty("lib.observability.log.enabled", "false");
+        new LoggingConfigSelector(new DeferredLogs(), "java.lang.String").postProcessEnvironment(disabled, new SpringApplication());
+        assertThat(disabled.getProperty("logging.config")).isNull();
+    }
+
+    @Test
+    void unresolvableKafkaFallsBackToStdoutInsteadOfFailingStartup() {
+        // ревью 2026-11-27: клиент Kafka бросает исключение, если ни одно имя не резолвится, и сервис не стартовал
+        assertThat(select(new MockEnvironment().withProperty("LOGGING_KAFKA_SERVERS",
+            "kafka-logs.nonexistent.invalid:9092,other.nonexistent.invalid:9093")))
+            .isEqualTo(LoggingConfigSelector.JSON);
+        // достаточно одного резолвящегося адреса
+        assertThat(select(new MockEnvironment().withProperty("LOGGING_KAFKA_SERVERS",
+            "kafka-logs.nonexistent.invalid:9092,localhost:9092")))
+            .isEqualTo(LoggingConfigSelector.JSON_AND_KAFKA);
+        assertThat(LoggingConfigSelector.anyResolvable("SASL_SSL://localhost:9093", 2000)).isTrue();
+        assertThat(LoggingConfigSelector.anyResolvable("[::1]:9092", 2000)).isTrue();
+        assertThat(LoggingConfigSelector.anyResolvable("", 2000)).isFalse();
     }
 
     @Test
@@ -52,7 +83,7 @@ class LoggingConfigSelectorTest {
     @Test
     void kafkaModeForDoubleWriteAndRollback() {
         assertThat(select(new MockEnvironment().withProperty("lib.observability.log.output", "stdout_and_kafka")
-            .withProperty("LOGGING_KAFKA_SERVERS", "kafka:9092")))
+            .withProperty("LOGGING_KAFKA_SERVERS", "localhost:9092")))
             .isEqualTo(LoggingConfigSelector.JSON_AND_KAFKA);
     }
 
@@ -86,7 +117,7 @@ class LoggingConfigSelectorTest {
     void environmentVariablesFromManifestWork() {
         StandardEnvironment environment = new StandardEnvironment();
         environment.getPropertySources().addFirst(new SystemEnvironmentPropertySource("env", Map.of(
-            "LIB_OBSERVABILITY_LOG_OUTPUT", "STDOUT_AND_KAFKA", "LOGGING_KAFKA_SERVERS", "kafka:9092")));
+            "LIB_OBSERVABILITY_LOG_OUTPUT", "STDOUT_AND_KAFKA", "LOGGING_KAFKA_SERVERS", "localhost:9092")));
         new LoggingConfigSelector(new DeferredLogs()).postProcessEnvironment(environment, new SpringApplication());
         assertThat(environment.getProperty("logging.config")).isEqualTo(LoggingConfigSelector.JSON_AND_KAFKA);
 

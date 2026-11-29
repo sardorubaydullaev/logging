@@ -187,8 +187,8 @@ abstract class LogFormatContract {
         }
         if (message.contains("contract-large")) {
             String content = record.path("http.request.body.content").asText();
-            if (!content.endsWith("...[truncated]") || content.length() < 65536) {
-                problems.add("contract-large: тело на 64 КБ обрезано не библиотекой (длина " + content.length()
+            if (!content.endsWith("...[truncated]") || content.length() < HttpLogProperties.MAX_BODY_BYTES) {
+                problems.add("contract-large: тело больше лимита обрезано не библиотекой (длина " + content.length()
                     + ", конец «" + content.substring(Math.max(0, content.length() - 20)) + "»)");
             }
         }
@@ -287,7 +287,7 @@ abstract class LogFormatContract {
             response.getWriter().write("{\"code\":\"LIMIT\"}");
         });
 
-        // тело больше максимального max-body-bytes (64 КБ): обрезает библиотека, а не log4j
+        // тело больше максимального max-body-bytes (16 КБ): обрезает библиотека, а не log4j
         HttpLogProperties largeProperties = new HttpLogProperties();
         largeProperties.setMaxBodyBytes(HttpLogProperties.MAX_BODY_BYTES);
         MockHttpServletRequest large = request("/api/v1/contract-large/7");
