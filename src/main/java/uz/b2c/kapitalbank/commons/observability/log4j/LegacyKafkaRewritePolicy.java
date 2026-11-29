@@ -12,7 +12,7 @@ import uz.b2c.kapitalbank.commons.observability.HttpLogMessage;
 /**
  * Перед очередью Kafka-топика заменяет HTTP-запись лёгкой копией с прежним набором полей ({@link
  * HttpLogMessage#legacyCopy}). Без этого очередь на время недоступности Kafka держит полные записи с телами
- * до 64 КБ, хотя в топик уходит не больше 5000 символов на строку. Остальные события не меняются.
+ * до 16 КБ, хотя в топик уходит не больше 5000 символов на строку. Остальные события не меняются.
  */
 @Plugin(name = "LegacyKafkaRewrite", category = Core.CATEGORY_NAME, elementType = "rewritePolicy", printObject = true)
 public final class LegacyKafkaRewritePolicy implements RewritePolicy {

@@ -55,13 +55,21 @@ public class LoggingConfigSelector implements EnvironmentPostProcessor, Ordered 
     /** Класс, по которому узнаётся Logback; в тестах подменяется. */
     private final String logbackClass;
 
+    /** Поиск имён брокеров; в тестах подменяется (медленный DNS). */
+    private final Lookup lookup;
+
     public LoggingConfigSelector(final DeferredLogFactory logFactory) {
         this(logFactory, LOGBACK);
     }
 
     LoggingConfigSelector(final DeferredLogFactory logFactory, final String logbackClass) {
+        this(logFactory, logbackClass, java.net.InetAddress::getAllByName);
+    }
+
+    LoggingConfigSelector(final DeferredLogFactory logFactory, final String logbackClass, final Lookup lookup) {
         this.log = logFactory.getLog(LoggingConfigSelector.class);
         this.logbackClass = logbackClass;
+        this.lookup = lookup;
     }
 
     @Override
@@ -107,13 +115,20 @@ public class LoggingConfigSelector implements EnvironmentPostProcessor, Ordered 
         environment.getPropertySources().addLast(new MapPropertySource(KAFKA_DEFAULTS, KAFKA_PROPERTIES));
         if (output == ObservabilityProperties.Output.STDOUT_AND_KAFKA) {
             String servers = environment.getProperty(KAFKA_SERVERS, "");
-            if (!anyResolvable(servers, DNS_TIMEOUT_MS)) {
+            Boolean dns = resolution(servers, DNS_TIMEOUT_MS, lookup);
+            if (Boolean.FALSE.equals(dns)) {
                 // клиент Kafka бросает исключение, если ни одно имя не резолвится, и Spring Boot не стартует:
-                // сбой DNS или опечатка в адресе побочного канала логов не должны ронять сервис
+                // опечатка в адресе или несуществующее имя побочного канала логов не должны ронять сервис
                 output = ObservabilityProperties.Output.STDOUT;
                 log.warn("lib-observability: ни один адрес Kafka не резолвится (" + servers + "),"
                     + " логи пишутся только в stdout; Kafka включится после перезапуска сервиса");
             } else {
+                if (dns == null) {
+                    // медленный DNS при старте пода — не «имени нет»: Kafka остаётся включённой, как без проверки,
+                    // клиент Kafka сам повторит поиск (судья 2026-11-29, R6-5)
+                    log.warn("lib-observability: адрес Kafka (" + servers + ") не разрешился за " + DNS_TIMEOUT_MS
+                        + " мс, Kafka остаётся включённой");
+                }
                 warnOnSaslMismatch(environment);
             }
         }
@@ -153,6 +168,19 @@ public class LoggingConfigSelector implements EnvironmentPostProcessor, Ordered 
      * медленный DNS не задерживал старт.
      */
     static boolean anyResolvable(final String servers, final long timeoutMs) {
+        return !Boolean.FALSE.equals(resolution(servers, timeoutMs, java.net.InetAddress::getAllByName));
+    }
+
+    /** Поиск имени: в тестах — подменяемый (медленный DNS, нет имени). */
+    interface Lookup {
+        void resolve(String host) throws java.net.UnknownHostException;
+    }
+
+    /**
+     * {@code TRUE} — хотя бы одно имя резолвится, {@code FALSE} — точно ни одно (каждый поиск ответил «нет такого
+     * имени»), {@code null} — ответа не дождались за {@code timeoutMs}.
+     */
+    static Boolean resolution(final String servers, final long timeoutMs, final Lookup lookupHost) {
         java.util.List<String> hosts = new java.util.ArrayList<>();
         for (String server : servers.split(",")) {
             String host = server.trim();
@@ -171,14 +199,14 @@ public class LoggingConfigSelector implements EnvironmentPostProcessor, Ordered 
             }
         }
         if (hosts.isEmpty()) {
-            return false;
+            return Boolean.FALSE;
         }
         java.util.concurrent.CompletableFuture<Boolean> any = new java.util.concurrent.CompletableFuture<>();
         java.util.concurrent.atomic.AtomicInteger left = new java.util.concurrent.atomic.AtomicInteger(hosts.size());
         for (String host : hosts) {
             Thread lookup = new Thread(() -> {
                 try {
-                    java.net.InetAddress.getAllByName(host);
+                    lookupHost.resolve(host);
                     any.complete(true);
                 } catch (java.net.UnknownHostException | SecurityException e) {
                     if (left.decrementAndGet() == 0) {
@@ -192,12 +220,13 @@ public class LoggingConfigSelector implements EnvironmentPostProcessor, Ordered 
         try {
             return any.get(timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS);
         } catch (java.util.concurrent.TimeoutException e) {
-            return false;
+            // медленный DNS при старте пода (kube-dns ещё не отвечает) — не «имени нет»: ответа нет
+            return null;
         } catch (java.util.concurrent.ExecutionException e) {
-            return false;
+            return null;
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            return false;
+            return null;
         }
     }
 

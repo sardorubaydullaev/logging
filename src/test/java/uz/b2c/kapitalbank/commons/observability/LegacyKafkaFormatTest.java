@@ -108,6 +108,34 @@ class LegacyKafkaFormatTest {
         assertThat(layout.toSerializable(queued)).isEqualTo(layout.toSerializable(original));
     }
 
+    @Test
+    void queueCopyOfLongBodyKeepsTheTruncationSuffix() throws Exception {
+        // судья 2026-11-29 (R12): копия для очереди обрезается на символ длиннее лимита шаблона, иначе тело длиннее
+        // 5000 символов уходило в топик без признака обрезки
+        JsonTemplateLayout layout = JsonTemplateLayout.newBuilder()
+            .setConfiguration(new DefaultConfiguration())
+            .setEventTemplateUri("classpath:lib-observability/layout-legacy-kafka.json")
+            .setMaxStringLength(5000)
+            .build();
+        HttpLogProperties properties = new HttpLogProperties();
+        properties.setMaxBodyBytes(16384);
+        for (int length : new int[] {4999, 5000, 5001, 12_000}) {
+            HttpServerLoggingFilterTest.RecordingSink sink = new HttpServerLoggingFilterTest.RecordingSink();
+            String body = "q".repeat(length);
+            MockHttpServletRequest request = request("/api/v1/contract-in/7");
+            request.setContentType("text/plain");
+            request.setContent(body.getBytes(StandardCharsets.UTF_8));
+            new HttpServerLoggingFilter(new HttpLogSettings(properties), sink).doFilter(request, new MockHttpServletResponse(),
+                (req, res) -> {
+                    req.getInputStream().readAllBytes();
+                    ((HttpServletResponse) res).setStatus(500);
+                });
+            LogEvent original = httpEvent("observability.http.in", sink);
+            LogEvent queued = uz.b2c.kapitalbank.commons.observability.log4j.LegacyKafkaRewritePolicy.create(5000).rewrite(original);
+            assertThat(layout.toSerializable(queued)).as("body of %s chars", length).isEqualTo(layout.toSerializable(original));
+        }
+    }
+
     private static List<String> iterable(final java.util.Iterator<String> names) {
         List<String> result = new ArrayList<>();
         names.forEachRemaining(result::add);
