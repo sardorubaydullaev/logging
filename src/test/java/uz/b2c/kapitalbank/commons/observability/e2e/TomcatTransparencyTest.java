@@ -114,6 +114,17 @@ class TomcatTransparencyTest {
             return ResponseEntity.badRequest().contentType(MediaType.APPLICATION_JSON).body("{\"error\":\"bad\"}");
         }
 
+        @PostMapping("/missing-entity")
+        ResponseEntity<String> missingEntity(@RequestBody final byte[] body) {
+            // 404 вернул сам контроллер: маршрут есть (судья 2026-11-29, R6-4)
+            return ResponseEntity.status(404).contentType(MediaType.APPLICATION_JSON).body("{\"error\":\"no such\"}");
+        }
+
+        @PostMapping("/missing-status")
+        String missingStatus(@RequestBody final byte[] body) {
+            throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.NOT_FOUND);
+        }
+
         @PostMapping("/fail")
         String fail(@RequestBody final byte[] body) {
             throw new IllegalStateException("boom");
@@ -312,6 +323,8 @@ class TomcatTransparencyTest {
         List<Case> cases = List.of(
             new Case("POST", "/reject", "application/json", 400),
             new Case("POST", "/nope", "application/json", 404),
+            new Case("POST", "/missing-entity", "application/json", 404),
+            new Case("POST", "/missing-status", "application/json", 404),
             new Case("PUT", "/echo", "application/json", 405),
             new Case("POST", "/json", "text/csv", 415),
             new Case("POST", "/fail", "application/json", 500),
@@ -344,11 +357,12 @@ class TomcatTransparencyTest {
             assertThat(line).contains("\"uz.kapitalbank.correlation_id\":");
             // маршрут — обработчика, а не страницы ошибки /error; у 404 и 405 обработчика нет
             assertThat(line).as("route for %s", c).doesNotContain("\"http.route\":\"/error\"");
-            if (c.status() == 404) {
+            boolean controller = c.path().startsWith("/missing");
+            if (c.status() == 404 && !controller) {
                 // у 404 нет обработчика: шаблон статики «/**» маршрутом не считается
                 assertThat(line).as("route for %s", c).doesNotContain("\"http.route\"");
             }
-            if (c.status() != 404 && c.status() != 405 && c.status() != 415) {
+            if (controller || c.status() != 404 && c.status() != 405 && c.status() != 415) {
                 assertThat(line).as("route for %s", c).contains("\"http.route\":\"" + c.path() + "\"");
             }
             if (c.status() == 500) {

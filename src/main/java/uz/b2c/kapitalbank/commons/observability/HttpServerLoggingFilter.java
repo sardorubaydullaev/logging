@@ -12,6 +12,7 @@ import org.apache.logging.log4j.Level;
 import org.apache.logging.log4j.ThreadContext;
 import org.apache.logging.log4j.status.StatusLogger;
 import org.springframework.web.filter.OncePerRequestFilter;
+import org.springframework.web.method.HandlerMethod;
 import org.springframework.web.servlet.HandlerMapping;
 
 import java.io.IOException;
@@ -44,6 +45,7 @@ public class HttpServerLoggingFilter extends OncePerRequestFilter {
     private static final int NOT_FOUND = 404;
     private static final String ROUTE = HttpServerLoggingFilter.class.getName() + ".ROUTE";
     private static final String NO_ROUTE = "";
+    private static final String CONTROLLER = HttpServerLoggingFilter.class.getName() + ".CONTROLLER";
     private static final int CLIENT_ERROR = 400;
     private static final int SERVER_ERROR = 500;
 
@@ -108,6 +110,16 @@ public class HttpServerLoggingFilter extends OncePerRequestFilter {
     private static void rememberRoute(final HttpServletRequest request) {
         Object route = request.getAttribute(HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE);
         request.setAttribute(ROUTE, route != null ? route.toString() : NO_ROUTE);
+        request.setAttribute(CONTROLLER, controllerHandled(request));
+    }
+
+    /** Запрос выбрал метод контроллера (а не обработчик статики «/**» или никакой). */
+    private static boolean controllerHandled(final HttpServletRequest request) {
+        Object remembered = request.getAttribute(CONTROLLER);
+        if (remembered instanceof Boolean known) {
+            return known;
+        }
+        return request.getAttribute(HandlerMapping.BEST_MATCHING_HANDLER_ATTRIBUTE) instanceof HandlerMethod;
     }
 
     private static String route(final HttpServletRequest request) {
@@ -324,8 +336,9 @@ public class HttpServerLoggingFilter extends OncePerRequestFilter {
         // по OpenTelemetry url.path — путь из URI, а http.route включает корень приложения (context-path)
         String contextPath = request.getContextPath() == null ? "" : request.getContextPath();
         String fullPath = contextPath.isEmpty() ? path : LogTextMasker.maskPath(request.getRequestURI());
-        // у 404 обработчика нет: шаблон «/**» обработчика статики Spring Boot — не маршрут (ревью 2026-11-27)
-        String handlerRoute = status == NOT_FOUND ? null : route;
+        // 404 без метода контроллера: шаблон «/**» обработчика статики Spring Boot — не маршрут (ревью 2026-11-27);
+        // 404, который вернул сам контроллер (ResponseEntity, ResponseStatusException), маршрут сохраняет (R6-4)
+        String handlerRoute = status == NOT_FOUND && !controllerHandled(request) ? null : route;
         String fullRoute = handlerRoute == null || contextPath.isEmpty() ? handlerRoute : contextPath + handlerRoute;
         String summary = "HTTP in " + summaryMethod(request.getMethod()) + " " + path + " -> " + outcome + " in " + durationMs + " ms";
 

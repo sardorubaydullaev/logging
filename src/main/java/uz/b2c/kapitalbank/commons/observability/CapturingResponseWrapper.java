@@ -123,7 +123,15 @@ final class CapturingResponseWrapper extends HttpServletResponseWrapper {
             // writer контейнера: его буфер и правила (reset, getOutputStream после getWriter) остаются как без
             // библиотеки; в захват для лога пишутся те же символы в кодировке ответа
             PrintWriter container = super.getWriter();
-            writer = new PrintWriter(new TeeWriter(container, capture, charsetOf(getCharacterEncoding())), false);
+            writer = new PrintWriter(new TeeWriter(container, capture, charsetOf(getCharacterEncoding())), false) {
+                @Override
+                public boolean checkError() {
+                    // ошибку записи (обрыв клиента) видит только writer контейнера: он глотает IOException и
+                    // ставит свой флаг; без этого стриминг не узнал бы, что клиент ушёл (судья 2026-11-29, R6-3)
+                    boolean own = super.checkError();
+                    return container.checkError() || own;
+                }
+            };
         }
         return writer;
     }

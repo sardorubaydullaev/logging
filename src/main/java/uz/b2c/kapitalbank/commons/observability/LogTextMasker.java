@@ -130,6 +130,8 @@ public final class LogTextMasker {
         /** Массивы групп цифр: один раз на разбор строки, а не на каждое число. */
         private int[] groupStart;
         private int[] groupEnd;
+        /** Число групп текущей цепочки: граница копии для {@link #hide}. */
+        private int chainGroups;
 
         private void replace(final int from, final int to, final String value) {
             if (out == null) {
@@ -387,12 +389,13 @@ public final class LogTextMasker {
 
         /**
          * Цепочка чисел в тексте: группы цифр через разделители ({@link #isNumberSeparator}: пробелы любого вида,
-         * {@code - ( ) . / _ ,}), без ограничения на число групп. Номер карты — подряд идущие группы из 13–19 цифр
+         * {@code - ( ) . / _ ,}), без ограничения на число групп; цепочку обрывают перевод строки и запятая вместе с
+         * пробелом (списки сумм, CSV, таблицы — это разные значения). Номер карты — подряд идущие группы из 13–19 цифр
          * с верной контрольной суммой. Пересекающиеся совпадения объединяются в участок, и у участка скрываются все
          * цифры, кроме первых 6 и последних 4. Любой номер в цепочке лежит внутри своего участка, и участок начинается
          * не позже номера и кончается не раньше, поэтому соседние числа (сумма, дата, телефон перед номером) окно не
          * сдвигают: от номера остаётся не больше первых 6 и последних 4 цифр, как разрешает PCI DSS. Числа вне
-         * участков не трогаются, кроме телефонов {@code 998XXXXXXXXX}.
+         * участков не трогаются, кроме телефонов {@code 998XXXXXXXXX}; телефон, задетый участком, скрывается тоже.
          */
         private int digits(final int start) {
             boolean plus = s.charAt(start) == '+';
@@ -414,15 +417,24 @@ public final class LogTextMasker {
                 }
                 int sep = i;
                 int separators = 0;
+                boolean comma = false;
+                boolean space = false;
+                boolean lineBreak = false;
                 while (sep < n && separators < 3) {
                     int length = separatorLength(sep);
                     if (length == 0) {
                         break;
                     }
+                    char c = length == 3 ? decodedSeparator(sep) : s.charAt(sep);
+                    comma |= c == ',';
+                    lineBreak |= isLineBreak(c);
+                    space |= c != ',' && (Character.isWhitespace(c) || Character.isSpaceChar(c));
                     sep += length;
                     separators++;
                 }
-                if (sep == i || sep >= n || !isDigit(s.charAt(sep))) {
+                // «, » и перевод строки разделяют значения (списки сумм, CSV, таблицы), а не группы номера карты:
+                // номер так не пишут, а цепочка из списка давала ложные совпадения (судья 2026-11-29, R6-2)
+                if (sep == i || sep >= n || !isDigit(s.charAt(sep)) || lineBreak || (comma && space)) {
                     break;
                 }
                 i = sep;
@@ -430,8 +442,10 @@ public final class LogTextMasker {
             if (groups == 0) {
                 return start + 1;
             }
+            int chainStart = groupStart[0];
             int chainEnd = groupEnd[groups - 1];
-            int done = 0;
+            char[] masked = null;
+            chainGroups = groups;
             int first = 0;
             while (first < groups) {
                 int last = panEnd(first, groups);
@@ -447,13 +461,19 @@ public final class LogTextMasker {
                         last = innerLast;
                     }
                 }
-                phones(done, first);
-                maskSpan(first, last);
-                done = last + 1;
+                masked = hide(masked, chainStart, first, last, PAN_HEAD, TAIL);
                 first = last + 1;
             }
-            phones(done, groups);
+            masked = phones(masked, chainStart, groups);
+            if (masked != null) {
+                replace(chainStart, chainEnd, new String(masked));
+            }
             return chainEnd;
+        }
+
+        /** Символ, который означает %-кодированный разделитель в позиции {@code at} ({@code %2C} — запятая). */
+        private char decodedSeparator(final int at) {
+            return (char) Integer.parseInt(s.substring(at + 1, at + 3), 16);
         }
 
         /**
@@ -512,32 +532,37 @@ public final class LogTextMasker {
         }
 
         /**
-         * Скрывает цифры групп {@code headGroup..tailGroup}, кроме первых 6 и последних 4; разделители остаются.
+         * Скрывает в копии цепочки цифры групп {@code headGroup..tailGroup}, кроме первых {@code head} и последних
+         * {@code tail}; разделители (в том числе %20) остаются. Скрытое раньше не открывается: номер карты и телефон
+         * в одной цепочке скрываются оба, каждый по своему правилу.
          */
-        private void maskSpan(final int headGroup, final int tailGroup) {
-            int from = groupStart[headGroup];
-            int to = groupEnd[tailGroup];
+        private char[] hide(final char[] chain, final int chainStart, final int headGroup, final int tailGroup,
+                            final int head, final int tail) {
+            char[] masked = chain != null ? chain : s.substring(chainStart, groupEnd[chainGroups - 1]).toCharArray();
             int total = 0;
             for (int g = headGroup; g <= tailGroup; g++) {
                 total += groupEnd[g] - groupStart[g];
             }
-            // цифры групп по порядку; разделители (в том числе %20) копируются как есть
-            StringBuilder masked = new StringBuilder(s.substring(from, to));
             int seen = 0;
             for (int g = headGroup; g <= tailGroup; g++) {
                 for (int k = groupStart[g]; k < groupEnd[g]; k++) {
-                    if (seen >= PAN_HEAD && seen < total - TAIL) {
-                        masked.setCharAt(k - from, '*');
+                    if (seen >= head && seen < total - tail) {
+                        masked[k - chainStart] = '*';
                     }
                     seen++;
                 }
             }
-            replace(from, to, masked.toString());
+            return masked;
         }
 
-        /** Телефоны 998XXXXXXXXX среди групп {@code from..to-1}: остаются последние 4 цифры. */
-        private void phones(final int from, final int groups) {
-            int first = from;
+        /**
+         * Телефоны 998XXXXXXXXX среди всех групп цепочки, в том числе задетых участком номера карты (ложное совпадение
+         * с соседним номером): остаются последние 4 цифры телефона. Раньше телефоны искались только вне участков, и
+         * начало телефона перед номером оставалось открытым (судья 2026-11-29, R6-1).
+         */
+        private char[] phones(final char[] chain, final int chainStart, final int groups) {
+            char[] masked = chain;
+            int first = 0;
             while (first < groups) {
                 int digits = 0;
                 int matched = -1;
@@ -552,13 +577,13 @@ public final class LogTextMasker {
                     }
                 }
                 if (matched >= 0) {
-                    replace(groupStart[first], groupEnd[matched],
-                        maskDigits(s.substring(groupStart[first], groupEnd[matched]), 0, TAIL));
+                    masked = hide(masked, chainStart, first, matched, 0, TAIL);
                     first = matched + 1;
                 } else {
                     first++;
                 }
             }
+            return masked;
         }
 
         private void addGroup(final int index, final int from, final int to) {
@@ -844,6 +869,11 @@ public final class LogTextMasker {
     static boolean isNumberSeparator(final char c) {
         return c == ' ' || c == '-' || c == '(' || c == ')' || c == '.' || c == '/' || c == '_' || c == ','
             || Character.isWhitespace(c) || Character.isSpaceChar(c);
+    }
+
+    /** Перевод строки: между строками — разные значения (таблица, список), а не группы одного номера. */
+    private static boolean isLineBreak(final char c) {
+        return c == '\n' || c == '\r';
     }
 
     /** Буква (не «_»): число вплотную к ней — часть идентификатора. Кириллица номер не скрывает (карта8600…). */
