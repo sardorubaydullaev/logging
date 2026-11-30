@@ -11,7 +11,7 @@ implementation 'uz.b2c.kapitalbank.commons:observability-starter:<версия>'
 
 ## Что даёт библиотека
 
-**Логи.** JSON в stdout, имена полей — по OpenTelemetry semantic conventions: `service.name`, `service.version`, `deployment.environment.name`, `trace_id`, `span_id`, `user.id`, `http.*`, `url.*`, `exception.*` и др. В версиях 1.x — параллельно в прежний Kafka-топик в прежнем формате, без изменений, через ограниченную асинхронную очередь, которая не блокирует запросы.
+**Логи.** JSON в stdout, имена полей — по OpenTelemetry semantic conventions: `service.name`, `service.version`, `deployment.environment.name`, `trace_id`, `span_id`, `user.id`, `http.*`, `url.*`, `exception.*` и др. Параллельно, пока логи не собирает Vector, — в прежний Kafka-топик в прежнем формате, без изменений, через ограниченную асинхронную очередь, которая не блокирует запросы (раздел «Kafka»).
 
 **Корреляция.** `correlationId`, `clientDeviceId`, `UserGuid`, `DeviceId` из входящих заголовков попадают в MDC и передаются дальше: во все `RestTemplate` сервиса (бины, в том числе созданные через `new`, и шаблоны из `RestTemplateBuilder`) и в заголовки сообщений Kafka. Заголовки, которые сервис выставил сам, не перезаписываются. Консьюмер Kafka достаёт `correlationId` в MDC на время обработки записи и очищает после. Собственные Kafka-интерцепторы сервиса сохраняются: библиотека объединяет их со своими, а не заменяет. Имена заголовков совпадают со старой библиотекой.
 
@@ -23,7 +23,7 @@ implementation 'uz.b2c.kapitalbank.commons:observability-starter:<версия>'
 | --- | --- |
 | Actuator | Открыты `health,info,metrics,jvm,prometheus` (`MANAGEMENT_ENDPOINT_IDS`) |
 | Prometheus | `/actuator/prometheus`, общий тег `application=<spring.application.name>` |
-| Трассировка | Micrometer Tracing + Brave; `trace_id` и `span_id` в каждой строке лога; заголовки `UserGuid` и `DeviceId` передаются дальше и попадают в поля `user.id` и `uz.kapitalbank.device_id` |
+| Трассировка | Micrometer Tracing + Brave; `trace_id` и `span_id` в каждой строке лога; `userGuid` и `deviceId` передаются между сервисами в baggage и попадают в поля `user.id` и `uz.kapitalbank.device_id`. Экспортёра спанов нет: трассы никуда не отправляются, есть только идентификаторы в логах и их передача по цепочке вызовов |
 | Swagger | springdoc 2.6.0, выключен, пока не задан `ENABLE_SWAGGER=true`; пути `/swagger/<сервис>/…`, адрес `SWAGGER_BASE_URL`; обязательный заголовок `Accept-Language` у каждого метода (значения — из enum `Language` общих библиотек), теги «Контроллер_метод»; CORS `*` для API, пока Swagger включён. Свой бин `OpenAPI` сервиса главнее |
 
 Все эти значения добавляются с самым низким приоритетом, поэтому сервис переопределяет любое из них в своём `application.yml` или переменной окружения. Они действуют и при `LIB_OBSERVABILITY_ENABLED=false`.
@@ -119,11 +119,11 @@ lib:
 
 ## Формат логов (контракт)
 
-Каждая запись — один JSON-объект на строку в stdout. На этот формат опираются сбор логов (Vector), хранилище, дашборды и алерты, поэтому он зафиксирован как контракт. Начиная с 1.0.0 формат меняется только добавлением полей. Переименование, удаление поля или смена его типа возможны только в новой мажорной версии и с предупреждением DevOps заранее.
+Каждая запись — один JSON-объект на строку в stdout. На этот формат опираются сбор логов (Vector), хранилище, дашборды и алерты, поэтому он зафиксирован как контракт. Формат меняется только добавлением полей. Переименование, удаление поля или смена его типа возможны только в новой мажорной версии и с предупреждением DevOps заранее.
 
 **Имена полей — строго по OpenTelemetry semantic conventions.** Это правило: другие команды и инструменты (Vector, Grafana, коллектор OpenTelemetry) должны понимать поля без нашего словаря. `trace_id` и `span_id` — плоские имена из стабильного документа OpenTelemetry «Trace Context in non-OTLP Log Formats», имя логгера — `otel.scope.name` (стабильный атрибут для форматов, отличных от OTLP). Для времени, уровня и сообщения (Timestamp, SeverityText, Body в модели записи OpenTelemetry) стандарт плоских JSON-имён не задаёт: остаются `@timestamp`, `level`, `message`, отображение настраивается в Vector или коллекторе. Остальные поля — атрибуты из реестра OpenTelemetry. Если в стандарте атрибута нет, поле получает префикс компании `uz.kapitalbank.`. OpenTelemetry предписывает для своих атрибутов не занимать пространства имён стандарта, а ставить префикс обратного домена компании. Таких полей немного, все они перечислены в таблицах ниже. Новое поле сначала ищется в [реестре атрибутов](https://opentelemetry.io/docs/specs/semconv/registry/attributes/) и только при его отсутствии заводится под `uz.kapitalbank.`.
 
-Контракт проверяют тесты `e2e/LogFormatContractTest` (режим STDOUT) и `e2e/LogFormatContractKafkaTest` (STDOUT_AND_KAFKA, как в 1.x на проде): stdout-запись описана в обеих конфигурациях, и проверяется каждая. Через настоящий log4j2 библиотеки пишется по записи каждого вида: обычная, с исключением, MapMessage приложения, входящий и исходящий HTTP, в том числе упавшие. Имена и типы полей сверяются с эталоном `src/test/resources/log-format-contract.json`, а значения — с правилами ниже: время в UTC, уровни, `error.type` и `server.port` по стандарту, отсутствие `null` и дубликатов ключей. Пропавшее или переименованное поле, сменившийся тип, новое поле или вид записи роняют сборку. Чтобы добавить поле, его вносят в эталон и в таблицы ниже в том же изменении.
+Контракт проверяют тесты `e2e/LogFormatContractTest` (режим STDOUT) и `e2e/LogFormatContractKafkaTest` (STDOUT_AND_KAFKA, как на проде сейчас): stdout-запись описана в обеих конфигурациях, и проверяется каждая. Через настоящий log4j2 библиотеки пишется по записи каждого вида: обычная, с исключением, MapMessage приложения, входящий и исходящий HTTP, в том числе упавшие. Имена и типы полей сверяются с эталоном `src/test/resources/log-format-contract.json`, а значения — с правилами ниже: время в UTC, уровни, `error.type` и `server.port` по стандарту, отсутствие `null` и дубликатов ключей. Пропавшее или переименованное поле, сменившийся тип, новое поле или вид записи роняют сборку. Чтобы добавить поле, его вносят в эталон и в таблицы ниже в том же изменении.
 
 Общие правила:
 - Поле без значения не пишется вовсе, `null` в выводе не бывает. Например, `user.id` есть только в запросах после авторизации, `exception.message` — только у исключения с сообщением.
@@ -131,9 +131,11 @@ lib:
 - `@timestamp` — UTC, ISO-8601 с миллисекундами: `2026-11-25T12:00:00.123Z`.
 - `level` — `TRACE`, `DEBUG`, `INFO`, `WARN`, `ERROR`. HTTP-записи: успех — `INFO`, 4xx — `WARN`, 5xx и исключение — `ERROR`.
 - Все текстовые значения уже замаскированы (раздел «Маскирование ПДн»).
-- Тела обрезает сама библиотека до `max-body-bytes` с меткой `...[truncated]`, сообщения и стеки — до 32 КБ. Предел строки log4j2 (49152 символа) выше, с учётом роста тела при маскировании, и срабатывает только как страховка; пул буферов log4j ограничен 16 контекстами, поэтому предел не увеличивает удержание памяти с числом потоков.
+- Тела обрезает сама библиотека до `max-body-bytes` с меткой `...[truncated]`, сообщения и стеки — до 32 КБ. Предел строки log4j2 (49152 символа) выше, с учётом роста тела при маскировании, и срабатывает только как страховка; пул буферов log4j ограничен 16 контекстами, поэтому удержание памяти — около 5 МБ на сервис независимо от числа ядер и потоков.
+- Одна строка лога бывает длиннее 8 КБ: HTTP-запись с двумя телами при `max-body-bytes` 4096 — порядка 10–20 КБ, при 16 КБ — до ~100 КБ (экранирование JSON и кириллица в UTF-8). Предел длины строки в Vector (`max_line_bytes`) и Loki должен это вмещать.
+- У исключения без сообщения поля `exception.message` нет.
 - Поля `MapMessage`, которые пишет само приложение, выводятся с префиксом `uz.kapitalbank.data.` (`uz.kapitalbank.data.orderId`) и всегда строкой.
-- Формат для прежнего Kafka-топика (`layout-legacy-kafka.json`) — прежний, как в rc1/rc2, и не меняется до 2.0: его читают старые потребители. Это проверяет `LegacyKafkaFormatTest`: записи всех видов сравниваются целиком с эталоном `log-format-legacy-kafka.json`, снятым с rc2.
+- Формат для прежнего Kafka-топика (`layout-legacy-kafka.json`) — прежний и не меняется, пока топик используется: его читают старые потребители (раздел «Kafka»).
 
 Сознательные отступления от рекомендаций OpenTelemetry, принятые банком:
 - тела запросов и ответов (`http.*.body.content`, в стандарте opt-in) пишутся у 4xx, 5xx и исключений всегда: без них не разобрать инцидент; маскирование ПДн при этом не отключается;
@@ -209,32 +211,29 @@ lib:
 Пример записи:
 
 ```json
-{"@timestamp":"2026-11-25T12:00:00.123Z","level":"ERROR","otel.scope.name":"observability.http.out","thread.name":"http-nio-8080-exec-1","message":"HTTP out POST https://humo.internal/api/pay -> 502 in 37 ms","service.name":"p2p-service","service.version":"1.4.2","deployment.environment.name":"prod","uz.kapitalbank.log_library.name":"observability-starter","uz.kapitalbank.log_library.version":"1.0.0-rc5","trace_id":"4bf92f3577b34da6a3ce929d0e0e4736","span_id":"00f067aa0ba902b7","user.id":"5d1c…","uz.kapitalbank.correlation_id":"c0ffee00-0000-4000-8000-000000000001","http.request.method":"POST","url.full":"https://humo.internal/api/pay?lang=REDACTED","server.address":"humo.internal","server.port":443,"http.response.status_code":502,"error.type":"502","uz.kapitalbank.duration_ms":37,"http.request.header.content-type":["application/json"],"http.request.body.size":14,"http.request.body.content":"{\"amount\":100}","http.response.body.size":29,"http.response.body.content":"{\"error\":{\"code\":\"DECLINED\"}}","uz.kapitalbank.http.response.body.app_size":29,"uz.kapitalbank.error.code":"DECLINED"}
+{"@timestamp":"2026-11-25T12:00:00.123Z","level":"ERROR","otel.scope.name":"observability.http.out","thread.name":"http-nio-8080-exec-1","message":"HTTP out POST https://humo.internal/api/pay -> 502 in 37 ms","service.name":"p2p-service","service.version":"1.4.2","deployment.environment.name":"prod","uz.kapitalbank.log_library.name":"observability-starter","uz.kapitalbank.log_library.version":"1.0.0","trace_id":"4bf92f3577b34da6a3ce929d0e0e4736","span_id":"00f067aa0ba902b7","user.id":"5d1c…","uz.kapitalbank.correlation_id":"c0ffee00-0000-4000-8000-000000000001","http.request.method":"POST","url.full":"https://humo.internal/api/pay?lang=REDACTED","server.address":"humo.internal","server.port":443,"http.response.status_code":502,"error.type":"502","uz.kapitalbank.duration_ms":37,"http.request.header.content-type":["application/json"],"http.request.body.size":14,"http.request.body.content":"{\"amount\":100}","http.response.body.size":29,"http.response.body.content":"{\"error\":{\"code\":\"DECLINED\"}}","uz.kapitalbank.http.response.body.app_size":29,"uz.kapitalbank.error.code":"DECLINED"}
 ```
 
 ## Kafka
 
-Режим `STDOUT_AND_KAFKA` (по умолчанию в 1.x) включается, только если задан адрес Kafka: `LOGGING_KAFKA_SERVERS` или `logging.appender.kafka.bootstrap.servers`. Без адреса логи идут только в stdout, и при старте пишется предупреждение. Если DNS ответил, что ни одного имени из адреса нет (опечатка в манифесте), сервис стартует со stdout и предупреждением, а не падает: клиент Kafka в этом случае бросает исключение в конструкторе, и раньше Spring Boot не запускался. Если DNS не ответил за 2 с (медленный kube-dns при старте пода), Kafka остаётся включённой, а в лог пишется предупреждение.
+Режим `STDOUT_AND_KAFKA` (по умолчанию) включается, только если задан адрес Kafka: `LOGGING_KAFKA_SERVERS` или `logging.appender.kafka.bootstrap.servers`. Без адреса логи идут только в stdout, и при старте пишется предупреждение. Если DNS ответил, что ни одного имени из адреса нет (опечатка в манифесте), сервис стартует со stdout и предупреждением, а не падает: клиент Kafka в этом случае бросает исключение в конструкторе, и Spring Boot не запустился бы. Kafka включится после перезапуска сервиса с правильным адресом. Если DNS не ответил за 2 с (медленный kube-dns при старте пода), Kafka остаётся включённой, а в лог пишется предупреждение.
 
 Настройки — те же свойства `logging.appender.kafka.*` и переменные `LOGGING_KAFKA_SERVERS`, `_TOPIC`, `_USERNAME`, `_PASSWORD`, `_PROTOCOL`, `_SASL_MECHANISM`, что у старой библиотеки, с теми же значениями по умолчанию, в том числе `sasl.mechanism=SASL_PLAINTEXT` и `ScramLoginModule`. Если протокол `SASL_*`, а механизм не из `PLAIN`, `SCRAM-SHA-256`, `SCRAM-SHA-512`, `GSSAPI`, `OAUTHBEARER`, при старте выводится предупреждение: в таком случае аппендер Kafka не работает.
 
 Если Kafka недоступна, запросы не ждут. События копятся в очереди на 256 штук; HTTP-записи кладутся в неё лёгкой копией с прежним набором полей и строками не длиннее 5000 символов (так их всё равно обрезает формат топика), поэтому при недоступной Kafka очередь держит единицы мегабайт, а не сотни. При переполнении новые события в Kafka не уходят (в stdout они уже есть). Старт с недоступной Kafka проверен, остановка занимает до 3 с.
 
-Служебные сообщения самого log4j (недоступная Kafka, переполненная очередь) пишутся в stderr одной JSON-строкой и через маскер: раньше они шли в stdout как есть, вместе с настройками продюсера и паролем SASL, и ломали разбор JSON. При формате JSON баннер Spring Boot выключен (`spring.main.banner-mode=off`, сервис может вернуть): в stdout — только JSON-записи.
+Служебные сообщения самого log4j (недоступная Kafka, переполненная очередь) пишутся в stderr одной JSON-строкой и через маскер: настройки продюсера и пароль SASL в вывод не попадают, а stdout остаётся чистым JSON. При формате JSON баннер Spring Boot выключен (`spring.main.banner-mode=off`, сервис может вернуть): в stdout — только JSON-записи.
 
-Формат записи в топике — прежний и не меняется до 2.0, когда Kafka уходит: переименования под OpenTelemetry касаются только stdout. Поля топика: `@timestamp`, `level`, `message`, `process.thread.name`, `loggerName`, `traceId`, `spanId`, `correlationId`, `clientDeviceId`, `userGuid`, `deviceId`, `thrown.extendedStackTrace`, у HTTP-записей — `http.direction`, `http.request.method`, `url.path`, `http.route`, `url.full`, `http.response.status_code`, `event.duration_ms`, `http.request.headers`, `http.*.body.bytes`, `http.*.body.content`, `error.type`, у MapMessage приложения — `data.*`. Неизменность формата проверяет `LegacyKafkaFormatTest` по эталону, снятому с rc2. Отличия от старой библиотеки:
+Формат записи в топике — прежний и не меняется, пока топик используется: имена полей по OpenTelemetry действуют только в stdout. Поля топика: `@timestamp`, `level`, `message`, `process.thread.name`, `loggerName`, `traceId`, `spanId`, `correlationId`, `clientDeviceId`, `userGuid`, `deviceId`, `thrown.extendedStackTrace`, у HTTP-записей — `http.direction`, `http.request.method`, `url.path`, `http.route`, `url.full`, `http.response.status_code`, `event.duration_ms`, `http.request.headers`, `http.*.body.bytes`, `http.*.body.content`, `error.type`, у MapMessage приложения — `data.*`. В `message` и в Kafka-полях `url.path` и `http.route` путь без context-path, `error.type` — класс исключения как есть. Неизменность формата проверяет `LegacyKafkaFormatTest`: записи всех видов сравниваются целиком с эталоном `log-format-legacy-kafka.json`. Отличия от старой библиотеки:
 - стек ошибки — строка;
 - значения MDC выводятся только для известных ключей;
 - поля `http.*` вынесены в отдельные ключи.
 
-Перед пилотом стоит сверить формат с настоящим сообщением из топика и проверить, что его потребители это принимают.
-
-| Версия | Режим по умолчанию | Когда |
-| --- | --- | --- |
-| 1.x | `STDOUT_AND_KAFKA` | Сейчас, пока Vector не собирает stdout |
-| 2.0 | `STDOUT`; Kafka и `kafka-clients` убраны | Когда Vector собирает stdout и записи в Loki совпадают с Kafka |
+Kafka — временный путь на время перехода. Когда Vector собирает stdout и записи в Loki совпадают с топиком, режим по умолчанию становится `STDOUT`, а Kafka-аппендер и зависимость `kafka-clients` убираются; это ломающее изменение. Отдельный сервис может перейти раньше: `LIB_OBSERVABILITY_LOG_OUTPUT=STDOUT`.
 
 ## Подключение
+
+Требования: Java 17, Spring Boot 3.1–3.4, servlet MVC. Библиотека собрана против Spring Boot 3.1, поэтому не использует API новее; версии Spring и log4j в сервисе задаёт его собственный BOM. Вместе с библиотекой приходят `spring-boot-starter-log4j2`, `log4j-layout-template-json`, actuator, `micrometer-registry-prometheus`, `micrometer-tracing-bridge-brave`, springdoc 2.6.0 и `kafka-clients`.
 
 В `configurations.all` должен остаться `exclude group: 'org.springframework.boot', module: 'spring-boot-starter-logging'`, как сейчас. Если Logback всё же остался на classpath, сервис не стартует: сообщение называет jar, который принёс Logback, и выход — исключить `spring-boot-starter-logging` или, если это осознанно, выключить логи библиотеки `LIB_OBSERVABILITY_LOG_ENABLED=false`. С Logback логи писались бы без маскирования ПДн, а сервис без маскирования хуже сервиса, который не стартовал; ошибка вскрывается на тестовом стенде.
 
@@ -263,77 +262,6 @@ lib:
 | `LIB_OBSERVABILITY_HTTP_LOG_MAX_BODY_BYTES` | `4096` | Сколько байт тела в логе, от 256 до 16384 |
 | `MANAGEMENT_ENDPOINT_IDS`, `ENABLE_SWAGGER`, `SWAGGER_BASE_URL` | как раньше | Те же переменные, что у старой библиотеки |
 
-## Изменения версий
-
-**1.0.0-rc7.** Регрессии rc6 по решению судьи от 2026-11-29; там, где rc5 работала правильно, вернулось её поведение. Формат stdout и Kafka-топика не меняется.
-
-- Списки сумм и идентификаторов через «, », координаты и числовые таблицы по строкам снова не маскируются (в rc6 портилось до 70% таких строк): запятая с пробелом и перевод строки обрывают цепочку чисел. Номер карты в списке и на отдельной строке маскируется как прежде.
-- Телефон перед номером карты маскируется всегда (в rc6 в 16% случаев был виден целиком).
-- `http.route` у 404, который вернул контроллер (`ResponseEntity`, `ResponseStatusException`), снова есть; нет его только у 404 без метода контроллера.
-- `PrintWriter.checkError()` у ответа снова видит обрыв клиента.
-- Медленный DNS при старте больше не выключает Kafka: в stdout сервис переходит, только если DNS ответил, что имени нет.
-- Тесты: бюджет ложных срабатываний маскера, обрезка текста больше 32 КБ посреди номера, сырая форма больше 64 КБ, `resetBuffer` и `sendError(int, String)` в захвате, учёт байт сверх лимита захвата, копия Kafka-очереди длиннее 5000 символов, 404 от контроллера на Tomcat, медленный DNS.
-
-**1.0.0-rc6.** Три независимых ревью и решение судьи от 2026-11-27. Формат stdout и Kafka-топика не меняется.
-
-- Номера карт в тексте: соседние числа больше не открывают часть номера (было: `Перевод 102.00 8600 1234 5678 1233` → 13 цифр видно), группы разбиваются любыми пробелами, `/`, `_`, `,`, без предела на число групп; то же для номера, разрезанного тегами в XML-теле. При формате JSON выключен баннер Spring Boot. Обрезанный текст и форма не оставляют хвост номера.
-- CVV, PIN, пароль в XML формата «имя–значение» внутри текста и CDATA; `pinNumber`, `pin_number`, `cardExp` и др. в словаре; номер карты числом с точкой в JSON; имя `value`, записанное через `\u`-escape; номер карты в %-кодированном пути.
-- Ответ клиенту при `getWriter()` больше не меняется: `resetBuffer()`, `reset()` и `sendError()` отменяют то же, что без библиотеки, и в лог идёт то, что получил клиент.
-- Kafka: нерезолвящийся брокер — откат на stdout вместо падения старта; служебные сообщения log4j — в stderr JSON-строкой с маскированием (пароль SASL больше не попадает в stdout); очередь 256 событий из лёгких копий.
-- `correlationId`, выставленный сервисом в сообщении Kafka, не перезаписывается (как в RestTemplate и как обещал README).
-- Logback на classpath — сервис не стартует (раньше молча работал без маскирования).
-- Неверная кодировка в `Content-Type` не стирает запись; у 404 нет `http.route` (уточнено в rc7); формат TEXT маскирует исключения; метод в `message` маскируется.
-- `max-body-bytes` — не больше 16 КБ (было 64 КБ); `maxStringLength` log4j — 49152.
-
-**1.0.0-rc5.** Находки ревью rc4 на настоящем Tomcat. Формат Kafka-топика прежний; эталон Kafka расширен (исходящий 4xx, нестандартный метод, пустое тело, маскирование заголовков, обрезка стека) и снят с rc2.
-
-| rc4 | rc5 |
-| --- | --- |
-| `telemetry.distro.name`, `telemetry.distro.version` | `uz.kapitalbank.log_library.name`, `uz.kapitalbank.log_library.version` |
-| `http.route = "/error"` у записей, прошедших через страницу ошибки | маршрут обработчика; у 404 без обработчика поля нет (то же исправление — в Kafka-поле `http.route`) |
-| `url.path`, `http.route` без context-path | с context-path, как требует OpenTelemetry (`message` и Kafka — по-прежнему без него) |
-| `error.type = jakarta.servlet.ServletException` у исключений контроллера | тип исключения обработчика (Kafka — по-прежнему класс как есть) |
-| `service.name = unknown` без имени приложения | `unknown_service:java` |
-
-Новые значения из заголовков (`client.address`, `server.address`, `http.request.method_original`, ключи query, в том числе закодированные) маскируются; `url.scheme` принимает только `http` и `https`. Порядок источников для адреса — как в OpenTelemetry: сначала `Forwarded`, потом `X-Forwarded-*`, потом `Host`. Хост с подчёркиванием (`my_partner:8080`) в Kafka-поле `url.full` теперь пишется как есть, в rc2 был `http://null/…`.
-
-**1.0.0-rc4.** Доведено соответствие OpenTelemetry по ревью 2026-11-26; формат Kafka-топика — прежний (как в rc2) и закреплён тестом. Изменения stdout относительно rc3:
-
-| rc3 | rc4 |
-| --- | --- |
-| `logger` | `otel.scope.name` |
-| `device.id` | `uz.kapitalbank.device_id` |
-| `http.request.body.size` (прочитанное приложением) | `http.request.body.size` — Content-Length; прочитанное — `uz.kapitalbank.http.request.body.app_size` |
-| `http.response.body.size` (записанное/прочитанное) | `http.response.body.size` — Content-Length, если объявлен; иначе поля нет; записанное/прочитанное — `uz.kapitalbank.http.response.body.app_size` |
-| `url.full` без query | `url.full` с query, значения скрыты: `?lang=REDACTED` |
-| `http.request.header.user-agent` у входящих | `user_agent.original` |
-
-Новые поля у входящих: `url.query`, `server.address`, `server.port`, `client.address`, `network.protocol.version`, `user_agent.original`; `url.scheme` учитывает `X-Forwarded-Proto` / `Forwarded`. У входящих и исходящих — `http.request.method_original` для нестандартных методов (`http.request.method` = `_OTHER`). Исправлено: `uz.kapitalbank.error.code` не принимает `null` и boolean и ищется только в первых 8 КБ тела; хост, который не разбирает `java.net.URI` (`my_partner:8080`), больше не превращается в `null`.
-
-**1.0.0-rc3.** Формат логов приведён к OpenTelemetry semantic conventions до выпуска 1.0.0, с которого он фиксируется как контракт. Код сервисов и настройки менять не нужно, DevOps один раз меняют разбор в Vector:
-
-| Было (rc1, rc2) | Стало |
-| --- | --- |
-| `thread` | `thread.name` |
-| `deployment.environment` | `deployment.environment.name` |
-| `user_guid`, `device_id` | `user.id`, `device.id` |
-| `correlation_id`, `client_device_id` | `uz.kapitalbank.correlation_id`, `uz.kapitalbank.client_device_id` |
-| `error.type`, `error.message`, `error.stack_trace` (записи с исключением) | `exception.type`, `exception.message`, `exception.stacktrace` |
-| `http.request.headers` (строка `Имя=значение; …`) | `http.request.header.<имя>` (массив строк на заголовок) |
-| `http.request.body.bytes`, `http.response.body.bytes` | `http.request.body.size`, `http.response.body.size` |
-| `event.duration_ms` | `uz.kapitalbank.duration_ms` |
-| `http.direction` | убрано: направление — в `logger` (`observability.http.in` / `.out`) |
-| `data.*` | `uz.kapitalbank.data.*` |
-
-Новые поля: `telemetry.distro.name` и `telemetry.distro.version` во всех записях; `url.scheme` у входящих; `server.address` и `server.port` у исходящих; `error.type` с кодом статуса у ошибочных ответов без исключения; `uz.kapitalbank.error.code` с бизнес-кодом из тела ответа.
-
-**1.0.0-rc2** (по сравнению с rc1, которая была на тестировании). Код сервисов и настройки менять не нужно.
-
-- Тела ошибок пишутся всегда, флаг `LIB_OBSERVABILITY_HTTP_LOG_BODIES` влияет только на успешные обмены; тела обрезаются с меткой `...[truncated]`, а не обрываются log4j на 8192 символах.
-- Формат логов закреплён контракт-тестом. Для DevOps два изменения: у исключения без сообщения поля сообщения исключения больше нет (раньше был `null`), а одна строка лога теперь может быть длиннее 8 КБ: при `max-body-bytes` 4096 по умолчанию — порядка 10–20 КБ, при поднятом до 16 КБ — до ~100 КБ (два тела с экранированием JSON и кириллицей в UTF-8). Предел длины строки в Vector (`max_line_bytes`) и Loki должен это вмещать.
-- Словарь маскирования расширен (поля процессинга, документы, суффиксы языка, номера на конце имени), см. `docs/masking-dictionary-changes-2026-11-25.md`; поля команды применяются не слабее заданного; словарь закреплён снимком.
-- Буферы log4j ограничены пулом из 16 контекстов: удержание памяти около 5 МБ на сервис независимо от числа ядер и потоков.
-
 ## Сборка и проверка
 
 `./gradlew build` запускает модульные тесты и отдельной задачей `e2eTest` — сквозные запуски Spring Boot, каждый в своей JVM:
@@ -344,6 +272,12 @@ lib:
 
 Защитные модульные тесты:
 - `PiiLeakCorpusTest` — корпус ПДн в JSON, XML, тексте и форме, целиком и обрезанный на каждом смещении: тест падает, если в выводе есть контрольное значение или любой номер карты. Изменение маскера принимается только вместе с новыми записями в корпусе;
+- `PanMaskingPropertyTest` — тест свойства на случайных номерах карт в тексте, JSON, XML и разметке: от номера никогда не видно больше первых 6 и последних 4 цифр;
+- `Rc7FindingsTest` (бюджет ложных срабатываний) — суммы, списки, координаты, таблицы, счета, метки времени не маскируются, epoch-millis и UUID — не чаще заданной доли; ужесточение маскера, которое портит обычные данные, роняет сборку;
+- `MaskingDictionarySnapshotTest` — правило базы для каждого из ~4200 имён полей, изменения словаря видны в диффе снимка;
+- `LegacyKafkaFormatTest` — формат Kafka-топика побайтно по эталону, в том числе для лёгких копий из очереди;
 - `ServiceBeansUnchangedTest` — конвертеры MVC и `RestTemplate`, `ObjectMapper` и `WebMvcConfigurer` сервиса одинаковы с библиотекой и без неё.
+
+Тесты с именами по ревью (`ReviewFindingsTest`, `SecondReviewFindingsTest`, `Rc6FindingsTest`, `Rc7FindingsTest`, `DictionaryReview…Test`) закрепляют найденные дефекты, чтобы они не вернулись.
 
 `./gradlew publishToMavenLocal` — локальная публикация, `./gradlew publish` с `NEXUS_USER` и `NEXUS_PASSWORD` — в Nexus. Адрес репозитория снапшотов в `build.gradle` нужно сверить с Nexus банка.
