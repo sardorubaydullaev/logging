@@ -5,7 +5,7 @@ import org.apache.logging.log4j.core.config.plugins.Plugin;
 import org.apache.logging.log4j.core.pattern.ConverterKeys;
 import org.apache.logging.log4j.core.pattern.LogEventPatternConverter;
 import org.apache.logging.log4j.core.pattern.PatternConverter;
-import uz.b2c.kapitalbank.commons.observability.LogTextMasker;
+import uz.b2c.kapitalbank.commons.observability.masker.LogTextMasker;
 
 /**
  * {@code %maskedMsg} для текстового формата (локальный запуск): сообщение после маскирования ПДн.

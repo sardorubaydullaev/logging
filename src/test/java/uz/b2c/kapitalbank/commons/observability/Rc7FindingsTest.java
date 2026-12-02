@@ -1,8 +1,15 @@
 package uz.b2c.kapitalbank.commons.observability;
 
-import static org.assertj.core.api.Assertions.assertThat;
-
 import jakarta.servlet.http.HttpServletResponse;
+import org.apache.logging.log4j.Level;
+import org.junit.jupiter.api.Test;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.mock.web.MockHttpServletResponse;
+import uz.b2c.kapitalbank.commons.observability.filter.HttpServerLoggingFilter;
+import uz.b2c.kapitalbank.commons.observability.masker.LogTextMasker;
+import uz.b2c.kapitalbank.commons.observability.wrapper.CapturingResponseWrapper;
+import uz.b2c.kapitalbank.commons.observability.wrapper.WrapperAccess;
+
 import java.io.IOException;
 import java.io.OutputStream;
 import java.io.PrintWriter;
@@ -13,10 +20,8 @@ import java.util.Map;
 import java.util.Random;
 import java.util.UUID;
 import java.util.function.Supplier;
-import org.apache.logging.log4j.Level;
-import org.junit.jupiter.api.Test;
-import org.springframework.mock.web.MockHttpServletRequest;
-import org.springframework.mock.web.MockHttpServletResponse;
+
+import static org.assertj.core.api.Assertions.assertThat;
 
 /**
  * Судья 2026-11-29: регрессии rc6 (R6-1…R6-5) и выжившие мутанты (R06–R12). Перемаскирование проверяется с бюджетом:
@@ -179,7 +184,7 @@ class Rc7FindingsTest {
         MockHttpServletRequest request = new MockHttpServletRequest("POST", "/callback");
         request.setContentType("application/x-www-form-urlencoded");
         // форма больше FORM_LIMIT: заранее целиком не читается, захват обрывается на лимите посреди номера
-        request.setContent(("a=" + "x".repeat(230) + "&comment=8600 1234 5678 1233&b=" + "y".repeat(CapturingRequestWrapper.FORM_LIMIT))
+        request.setContent(("a=" + "x".repeat(230) + "&comment=8600 1234 5678 1233&b=" + "y".repeat(WrapperAccess.FORM_LIMIT))
             .getBytes(StandardCharsets.UTF_8));
         new HttpServerLoggingFilter(new HttpLogSettings(properties), sink).doFilter(request, new MockHttpServletResponse(),
             (req, res) -> {

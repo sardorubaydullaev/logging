@@ -1,6 +1,6 @@
 # observability-starter
 
-Общая библиотека наблюдаемости для Java-сервисов на Spring Boot 3.1–3.4 (servlet MVC). Она полностью заменяет старые `observability-autoconfiguration` и `log-autoconfiguration`: логи с маскированием ПДн, корреляцию, HTTP-логирование, а также то, что старая библиотека приносила попутно, — actuator, Prometheus, трассировку и Swagger. Подключение — замена одной зависимости в `build.gradle`, без изменений кода сервиса.
+Общая библиотека наблюдаемости для Java-сервисов на Spring Boot 3.1–3.4 — и на servlet MVC, и на WebFlux, включая Spring Cloud Gateway. Она полностью заменяет старые `observability-autoconfiguration` и `log-autoconfiguration`: логи с маскированием ПДн, корреляцию, HTTP-логирование, а также то, что старая библиотека приносила попутно, — actuator, Prometheus, трассировку и Swagger. Подключение — замена одной зависимости в `build.gradle`, без изменений кода сервиса.
 
 ```groovy
 // implementation 'uz.b2c.kapitalbank.observability:observability-autoconfiguration:0.0.72'   — убрать
@@ -13,9 +13,9 @@ implementation 'uz.b2c.kapitalbank.commons:observability-starter:<версия>'
 
 **Логи.** JSON в stdout, имена полей — по OpenTelemetry semantic conventions: `service.name`, `service.version`, `deployment.environment.name`, `trace_id`, `span_id`, `user.id`, `http.*`, `url.*`, `exception.*` и др. В версиях 1.x — параллельно в прежний Kafka-топик в прежнем формате, без изменений, через ограниченную асинхронную очередь, которая не блокирует запросы.
 
-**Корреляция.** `correlationId`, `clientDeviceId`, `UserGuid`, `DeviceId` из входящих заголовков попадают в MDC и передаются дальше: во все `RestTemplate` сервиса (бины, в том числе созданные через `new`, и шаблоны из `RestTemplateBuilder`) и в заголовки сообщений Kafka. Заголовки, которые сервис выставил сам, не перезаписываются. Консьюмер Kafka достаёт `correlationId` в MDC на время обработки записи и очищает после. Собственные Kafka-интерцепторы сервиса сохраняются: библиотека объединяет их со своими, а не заменяет. Имена заголовков совпадают со старой библиотекой.
+**Корреляция.** `correlationId`, `clientDeviceId`, `UserGuid`, `DeviceId` из входящих заголовков попадают в MDC (в реактивных сервисах — ещё и в атрибуты обмена и в Reactor Context, см. «Реактивные сервисы и gateway») и передаются дальше: во все `RestTemplate` сервиса (бины, в том числе созданные через `new`, и шаблоны из `RestTemplateBuilder`) и в заголовки сообщений Kafka. Заголовки, которые сервис выставил сам, не перезаписываются. Консьюмер Kafka достаёт `correlationId` в MDC на время обработки записи и очищает после. Собственные Kafka-интерцепторы сервиса сохраняются: библиотека объединяет их со своими, а не заменяет. Имена заголовков совпадают со старой библиотекой.
 
-**HTTP-логирование.** Одна запись на обмен: метод, путь, шаблон маршрута, статус, длительность, разрешённые заголовки и тела по правилам ниже. Уровень записи: успех — `INFO`, 4xx — `WARN`, 5xx и исключение — `ERROR`. Фильтры стоят в начале цепочки. Асинхронные контроллеры логируются по завершении, с итоговым статусом.
+**HTTP-логирование.** Одна запись на обмен: метод, путь, шаблон маршрута, статус, длительность, разрешённые заголовки и тела по правилам ниже. Уровень записи: успех — `INFO`, 4xx — `WARN`, 5xx и исключение — `ERROR`. Фильтры стоят в начале цепочки. Асинхронные контроллеры логируются по завершении, с итоговым статусом. У реактивных сервисов те же поля и уровни пишут `WebFilter`-аналоги, а у gateway добавляется запись о проксированном вызове внешней системы.
 
 **Платформа** — то же, что давала старая библиотека, с теми же настройками по умолчанию:
 
@@ -117,6 +117,42 @@ lib:
 
 Разбор линейный, без регулярных выражений, вложенность ограничена. Текст длиннее 32 КБ обрезается, оборванный номер скрывается.
 
+## Реактивные сервисы и gateway
+
+Реактивные сервисы (WebFlux, Spring Cloud Gateway) подключают ту же зависимость и получают те же поля, уровни и переключатели: записи сервлетных и реактивных сервисов читаются и фильтруются одинаково, формат stdout и Kafka-топика общий. Библиотека сама определяет тип приложения, поэтому сервлетные бины реактивному сервису не достаются и наоборот.
+
+| Что | Сервлетный сервис | Реактивный сервис и gateway |
+| --- | --- | --- |
+| Корреляция входящего запроса | `CorrelationFilter` | `CorrelationWebFilter`: идентификаторы в MDC, в **атрибуты обмена** (`exchange.getAttribute("correlationId")` — как у прежней реактивной библиотеки) и в Reactor Context |
+| Запись о входящем запросе | `HttpServerLoggingFilter` | `HttpServerLoggingWebFilter` |
+| Корреляция исходящих вызовов | интерцепторы всех `RestTemplate` | `CorrelationExchangeFilter` во всех бинах `WebClient.Builder` |
+| Запись об исходящем вызове | `HttpClientLoggingInterceptor` | `HttpClientLoggingExchangeFilter` |
+| Проксирование gateway | — | `GatewayUpstreamLoggingFilter` (запись `HTTP out`) и `GatewayCorrelationHeadersFilter` (заголовки корреляции во внешнюю систему) |
+| `http.route` | шаблон обработчика Spring MVC | шаблон пути маршрута gateway, а у обычного сервиса — шаблон обработчика WebFlux |
+
+**Что заменяется у gateway.** Прежняя реактивная библиотека (`observability-react-autoconfiguration:0.0.40`) писала **две** текстовые записи на обмен: `REQUEST` (метод, все заголовки, query с открытыми значениями) и `RESPONSE` (статус, заголовки, тело целиком). Новая библиотека даёт одну запись на обмен в общем формате: поля по OpenTelemetry, тела и query замаскированы и обрезаны до `max-body-bytes`, учётные данные и ПДн из заголовков не пишутся вовсе, маршрут и длительность — отдельными полями. Тело запроса теперь тоже попадает в запись (раньше не писалось), а тело ответа больше не ограничено первым буфером: прежний декоратор брал из ответа `Mono.from(body)` — первый `DataBuffer` — и для многобуферных ответов остальное в лог не попадало, а `writeAndFlushWith` (потоковые ответы) не логировался вовсе.
+
+Совместимость по корреляции сохранена: идентификаторы лежат в тех же атрибутах обмена (`correlationId`, `clientDeviceId`), берутся из тех же заголовков (`X-Request-Id`, `DeviceId` на краю) и уходят в те же заголовки исходящих вызовов, поэтому сквозная корреляция от мобильного приложения до сервисов не рвётся. Добавилось то, чего не было: идентификаторы возвращаются и в заголовках ответа.
+
+**Проксирование у gateway идёт мимо `WebClient` и `RestTemplate`** — его выполняет `NettyRoutingFilter`, поэтому и запись об исходящем вызове, и передача корреляции во внешнюю систему сделаны через SPI самого gateway (`GlobalFilter`, `HttpHeadersFilter`). На один проксированный запрос получается две записи с одним `correlationId`: `HTTP in` (с телами) и `HTTP out` (адрес внешней системы, маршрут, статус, длительность). Тела в запись `HTTP out` не дублируются: те же байты уже попали в `HTTP in`. Поле `uz.kapitalbank.gateway.route_id` в записи `HTTP out` — идентификатор маршрута из конфигурации сервиса, по нему удобно считать ошибки и задержки по сервисам за gateway.
+
+**Откуда берётся correlationId.** Порядок поиска задан списками и настраивается:
+
+| Переменная | По умолчанию | Что делает |
+| --- | --- | --- |
+| `LIB_OBSERVABILITY_CORRELATION_ID_HEADERS` | `correlationId,X-Request-Id` | Заголовки для `correlationId` входящего запроса, по порядку поиска. У сервиса за gateway срабатывает `correlationId`, а у самого gateway — `X-Request-Id` от мобильного приложения: так читала прежняя реактивная библиотека. Если не прислан ни один — генерируется |
+| `LIB_OBSERVABILITY_CORRELATION_DEVICE_ID_HEADERS` | `clientDeviceId,DeviceId` | Заголовки для `clientDeviceId`. Если устройство не прислано, `clientDeviceId` равен `correlationId` |
+
+Списки действуют только в реактивных сервисах: у сервлетных чтение заголовков не менялось (`correlationId`, `clientDeviceId`), чтобы поведение пилота осталось прежним.
+
+**correlationId в логах самого сервиса.** В реактивном сервисе обработка одного запроса идёт на разных потоках, а MDC привязан к потоку, поэтому библиотека регистрирует перенос идентификаторов между потоками (`Hooks.enableAutomaticContextPropagation()` Reactor и `ThreadLocalAccessor` для MDC). Благодаря этому `log.info(...)` в коде сервиса пишется с `correlationId`. Настройка глобальная для приложения, её можно выключить: `LIB_OBSERVABILITY_CORRELATION_REACTIVE_CONTEXT_PROPAGATION=false` — записи самой библиотеки корреляцию сохранят и без неё.
+
+**Тела не буферизуются.** Байты копируются по мере прохождения (не больше `max-body-bytes`), ссылки на `DataBuffer` не удерживаются, позиция чтения буфера не меняется — проксирование больших файлов через gateway не растёт по памяти.
+
+Ограничение реактивной модели: тело ответа, которое пишет `WebExceptionHandler` за пределами цепочки фильтров (необработанное исключение дошло до обработчика Spring Boot), в запись не попадает — в ней остаются статус и `error.type`. Тела ошибок, которые сервис формирует сам внутри цепочки (так делает gateway), и тела ошибок внешних систем, которые gateway проксирует, захватываются полностью.
+
+Что в реактивном сервисе отличается от сервлетного: нет поля `network.protocol.version` (в API `ServerHttpRequest` версии HTTP нет), а Swagger-конфигурация библиотеки не подключается — она написана для MVC. Зависимость `springdoc-openapi-starter-webmvc-ui` остаётся транзитивной: реактивному сервису она не нужна и приносит `spring-webmvc`, из-за которого Spring Boot определил бы тип приложения неверно, поэтому у gateway обязательно должно стоять `spring.main.web-application-type: reactive` (как сейчас) или исключение `springdoc-openapi-starter-webmvc-ui` в `configurations.all`.
+
 ## Формат логов (контракт)
 
 Каждая запись — один JSON-объект на строку в stdout. На этот формат опираются сбор логов (Vector), хранилище, дашборды и алерты, поэтому он зафиксирован как контракт. Начиная с 1.0.0 формат меняется только добавлением полей. Переименование, удаление поля или смена его типа возможны только в новой мажорной версии и с предупреждением DevOps заранее.
@@ -176,7 +212,7 @@ lib:
 
 ### Поля HTTP-записей
 
-Одна запись на обмен: `observability.http.in` — входящий запрос к сервису (HTTP server в терминах OpenTelemetry), `observability.http.out` — исходящий вызов через RestTemplate (HTTP client).
+Одна запись на обмен: `observability.http.in` — входящий запрос к сервису (HTTP server в терминах OpenTelemetry), `observability.http.out` — исходящий вызов через RestTemplate или WebClient, а у gateway — проксирование во внешнюю систему (HTTP client).
 
 | Поле | Тип | Где | Что содержит | Источник имени |
 | --- | --- | --- | --- | --- |
@@ -201,6 +237,7 @@ lib:
 | `http.response.body.content` | string | in, out | Тело ответа, замаскированное и обрезанное | semconv `http` |
 | `uz.kapitalbank.http.request.body.app_size` | number | in | Сколько байт тела прочитало приложение (после распаковки) | своё: в OTel `body.size` — байты по сети |
 | `uz.kapitalbank.http.response.body.app_size` | number | in, out | Сколько байт тела записало (in) или прочитало (out) приложение | своё: в OTel `body.size` — байты по сети |
+| `uz.kapitalbank.gateway.route_id` | string | out | Идентификатор маршрута Spring Cloud Gateway, по которому запрос ушёл во внешнюю систему (`routes.<id>` в настройках сервиса) | своё: в OTel атрибута для маршрута прокси нет |
 | `uz.kapitalbank.duration_ms` | number | in, out | Длительность обмена, мс | своё: в OTel длительность — метрика, атрибута для записи нет |
 | `uz.kapitalbank.error.code` | string | in, out | Бизнес-код ошибки из тела ответа 4xx/5xx: строка или число в верхнеуровневом `code`, `errorCode`, `error_code` или `error.code` в начале тела (первые 8 КБ). Код-строка из цифр в поле `code` скрыта маскированием (так выглядит OTP) и сюда не попадает | своё, в OTel реестр советует для доменных кодов отдельный атрибут |
 
@@ -244,7 +281,7 @@ lib:
 
 При старте библиотека пишет строку о своём состоянии, например `lib-observability: ВКЛЮЧЕНА; correlation=on; http-log=on; bodies=ON_ERROR; logging.config=classpath:lib-observability/log4j2-json-kafka.xml`.
 
-Не поддерживаются: реактивные сервисы на WebFlux (gateway), `RestClient`, `WebClient`, Feign, batch-слушатели Kafka. Сейчас у сервисов `RestClient`, Feign и batch-слушателей нет.
+Не поддерживаются: `RestClient`, Feign, batch-слушатели Kafka. Сейчас у сервисов их нет. Реактивные сервисы и gateway поддерживаются с 1.0.0-rc9 (раздел «Реактивные сервисы и gateway»); `WebClient` инструментируется в реактивных сервисах — у бинов `WebClient.Builder`; клиент, собранный через `WebClient.builder()` внутри метода, подключается явным `.filter(...)`, а в сервлетных сервисах `WebClient` по-прежнему не логируется (там исходящие вызовы идут через `RestTemplate`).
 
 ## Переключатели
 
@@ -256,6 +293,7 @@ lib:
 | `LIB_OBSERVABILITY_LOG_FORMAT` | `JSON` | `TEXT` — читаемый формат для локального запуска |
 | `LIB_OBSERVABILITY_CORRELATION_ENABLED` | `true` | Корреляция в HTTP и Kafka |
 | `LIB_OBSERVABILITY_CORRELATION_USER_CONTEXT_HOSTS` | пусто | Хосты, которым передаются `UserGuid` и `DeviceId` (`*.svc.cluster.local,limits`). Пусто — всем, как старая библиотека. До массового раската стоит задать список внутренних хостов в общем манифесте |
+| `LIB_OBSERVABILITY_CORRELATION_REACTIVE_CONTEXT_PROPAGATION` | `true` | Только реактивные сервисы: перенос `correlationId` между потоками реактивной цепочки, чтобы логи самого сервиса писались с корреляцией. Включает `Hooks.enableAutomaticContextPropagation()` Reactor — настройка глобальная для приложения |
 | `LIB_OBSERVABILITY_HTTP_LOG_ENABLED` | `true` | HTTP-логирование |
 | `LIB_OBSERVABILITY_HTTP_LOG_BODIES` | `ON_ERROR` | Тела успешных обменов: `ON_ERROR` — нет, `ALWAYS` — да. Тела ошибок пишутся всегда |
 | `LIB_OBSERVABILITY_HTTP_LOG_BODY_PATHS` | `/**` | Ограничить тела успешных обменов при `ALWAYS` частью путей |
@@ -264,6 +302,17 @@ lib:
 | `MANAGEMENT_ENDPOINT_IDS`, `ENABLE_SWAGGER`, `SWAGGER_BASE_URL` | как раньше | Те же переменные, что у старой библиотеки |
 
 ## Изменения версий
+
+**1.0.0-rc9.** Поддержка реактивных сервисов и Spring Cloud Gateway. Поведение сервлетных сервисов не меняется: их бины, поля записей и формат stdout и Kafka-топика те же.
+
+- Входящие запросы WebFlux: `CorrelationWebFilter` (идентификаторы в MDC, в атрибуты обмена и в Reactor Context) и `HttpServerLoggingWebFilter` — поля и уровни те же, что у сервлетного фильтра.
+- Совместимость с прежней реактивной библиотекой по заголовкам края: `correlationId` берётся из `correlationId` или `X-Request-Id`, `clientDeviceId` — из `clientDeviceId` или `DeviceId`; списки настраиваются (`LIB_OBSERVABILITY_CORRELATION_ID_HEADERS`, `LIB_OBSERVABILITY_CORRELATION_DEVICE_ID_HEADERS`).
+- Исходящие вызовы `WebClient`: `CorrelationExchangeFilter` (замена `TraceInfoWebClientInterceptor` прежней реактивной библиотеки) и `HttpClientLoggingExchangeFilter`; подключаются ко всем бинам `WebClient.Builder`.
+- Проксирование gateway (идёт мимо `WebClient`, через Netty): `GatewayUpstreamLoggingFilter` — запись `HTTP out` с адресом внешней системы, маршрутом, статусом и длительностью, и `GatewayCorrelationHeadersFilter` — заголовки корреляции во внешнюю систему. Новое поле `uz.kapitalbank.gateway.route_id`.
+- `correlationId` в логах самого реактивного сервиса: перенос идентификаторов между потоками цепочки, выключается `LIB_OBSERVABILITY_CORRELATION_REACTIVE_CONTEXT_PROPAGATION=false`.
+- Тела в реактивном пути не буферизуются: копируется только начало, `DataBuffer` не удерживается и его позиция чтения не меняется.
+- Общее для всех транспортов вынесено в `ForwardedHeaders`, `UriTarget`, `HttpLogOutcome`, `HostMatcher` — одна реализация на сервлетный и реактивный путь.
+- Тесты: корреляция и запись входящего запроса WebFlux, запись вызова `WebClient` (включая обрыв соединения), проксирование gateway и тайм-аут внешней системы, передача корреляции во внешнюю систему, автоконфигурация реактивного и сервлетного приложения.
 
 **1.0.0-rc7.** Регрессии rc6 по решению судьи от 2026-11-29; там, где rc5 работала правильно, вернулось её поведение. Формат stdout и Kafka-топика не меняется.
 

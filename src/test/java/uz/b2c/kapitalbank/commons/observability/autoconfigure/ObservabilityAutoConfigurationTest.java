@@ -9,8 +9,8 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.env.StandardEnvironment;
 import org.springframework.core.env.SystemEnvironmentPropertySource;
-import uz.b2c.kapitalbank.commons.observability.CorrelationInterceptor;
-import uz.b2c.kapitalbank.commons.observability.HttpClientLoggingInterceptor;
+import uz.b2c.kapitalbank.commons.observability.interceptor.CorrelationInterceptor;
+import uz.b2c.kapitalbank.commons.observability.interceptor.HttpClientLoggingInterceptor;
 import uz.b2c.kapitalbank.commons.observability.ObservabilityProperties;
 import uz.b2c.kapitalbank.commons.observability.RestTemplateLoggingInstaller;
 

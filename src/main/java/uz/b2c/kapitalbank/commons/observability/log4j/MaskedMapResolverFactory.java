@@ -14,7 +14,7 @@ import org.apache.logging.log4j.message.Message;
 import org.apache.logging.log4j.util.IndexedReadOnlyStringMap;
 import uz.b2c.kapitalbank.commons.observability.HttpLogFields;
 import uz.b2c.kapitalbank.commons.observability.HttpLogMessage;
-import uz.b2c.kapitalbank.commons.observability.LogTextMasker;
+import uz.b2c.kapitalbank.commons.observability.masker.LogTextMasker;
 import uz.b2c.kapitalbank.commons.observability.MaskingRules;
 
 /**

@@ -1,4 +1,4 @@
-package uz.b2c.kapitalbank.commons.observability;
+package uz.b2c.kapitalbank.commons.observability.wrapper;
 
 import jakarta.servlet.ReadListener;
 import jakarta.servlet.ServletException;
@@ -6,6 +6,9 @@ import jakarta.servlet.ServletInputStream;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletRequestWrapper;
 import jakarta.servlet.http.Part;
+import uz.b2c.kapitalbank.commons.observability.BodyCapture;
+import uz.b2c.kapitalbank.commons.observability.HttpLogSettings;
+import uz.b2c.kapitalbank.commons.observability.masker.LogTextMasker;
 
 import java.io.BufferedReader;
 import java.io.IOException;
@@ -41,7 +44,7 @@ import java.util.Map;
  * и размеры для лога; если части никто не разбирал, в лог идут только тип и размер — библиотека не разбирает
  * multipart сама, чтобы не писать файлы на диск ради лога.
  */
-final class CapturingRequestWrapper extends HttpServletRequestWrapper {
+public final class CapturingRequestWrapper extends HttpServletRequestWrapper {
 
     /**
      * Форма больше этого размера заранее не читается: её параметры разбирает контейнер, а в лог идёт то, что
@@ -61,21 +64,21 @@ final class CapturingRequestWrapper extends HttpServletRequestWrapper {
     private ServletInputStream stream;
     private BufferedReader reader;
 
-    CapturingRequestWrapper(final HttpServletRequest request, final int limit) {
+    public CapturingRequestWrapper(final HttpServletRequest request, final int limit) {
         super(request);
         this.capture = new BodyCapture(limit);
     }
 
-    BodyCapture capture() {
+    public BodyCapture capture() {
         return capture;
     }
 
     /** Форма POST: в лог идут параметры. */
-    boolean isFormPost() {
+    public boolean isFormPost() {
         return "POST".equalsIgnoreCase(getMethod()) && contentTypeStartsWith("application/x-www-form-urlencoded");
     }
 
-    boolean isMultipart() {
+    public boolean isMultipart() {
         return contentTypeStartsWith("multipart/");
     }
 
@@ -94,7 +97,7 @@ final class CapturingRequestWrapper extends HttpServletRequestWrapper {
      * поэтому для обычного запроса лишнего ожидания нет. Multipart и запросы без тела не трогаются. Ошибка чтения
      * не мешает запросу: приложение получит прочитанное начало, а дальше — ту же ошибку от контейнера.
      */
-    void prefetch() {
+    public void prefetch() {
         long length = getContentLengthLong();
         if (capture.limit() == 0 || isMultipart() || !hasBody()) {
             return;
@@ -133,7 +136,7 @@ final class CapturingRequestWrapper extends HttpServletRequestWrapper {
      * Полный размер тела: объявленный Content-Length, а без него — прочитанное, если тело дочитано до конца;
      * {@code -1}, если размер неизвестен (chunked-тело, которое никто не дочитал).
      */
-    long totalBytes() {
+    public long totalBytes() {
         long length = getContentLengthLong();
         if (length >= 0) {
             return Math.max(capture.total(), length);
@@ -142,7 +145,7 @@ final class CapturingRequestWrapper extends HttpServletRequestWrapper {
     }
 
     /** Параметры формы для лога: из прочитанного тела, без разбора контейнером после ответа. */
-    Map<String, String[]> formForLog() {
+    public Map<String, String[]> formForLog() {
         if (form != null) {
             return formBody();
         }
@@ -161,7 +164,7 @@ final class CapturingRequestWrapper extends HttpServletRequestWrapper {
     }
 
     /** Форма в логе неполная: тело больше лимита захвата, и приложение читало его сырым. */
-    boolean formTruncated() {
+    public boolean formTruncated() {
         return form == null && capture.truncated();
     }
 
@@ -174,7 +177,7 @@ final class CapturingRequestWrapper extends HttpServletRequestWrapper {
     }
 
     /** Части multipart, если их разбирало приложение, иначе {@code null}. */
-    String partsForLog() {
+    public String partsForLog() {
         return parts;
     }
 
@@ -282,8 +285,8 @@ final class CapturingRequestWrapper extends HttpServletRequestWrapper {
             }
             // имя файла не пишется: в нём бывают ФИО
             result.append(LogTextMasker.maskOrPlaceholder(part.getName())).append(' ')
-                .append(part.getContentType() == null ? "field" : part.getContentType())
-                .append(' ').append(part.getSize()).append(" bytes");
+                  .append(part.getContentType() == null ? "field" : part.getContentType())
+                  .append(' ').append(part.getSize()).append(" bytes");
             if (result.length() > capture.limit()) {
                 result.append(", ...");
                 break;

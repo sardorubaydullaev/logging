@@ -9,6 +9,7 @@ import org.springframework.http.client.ClientHttpRequestExecution;
 import org.springframework.http.client.ClientHttpResponse;
 import org.springframework.mock.http.client.MockClientHttpRequest;
 import org.springframework.mock.http.client.MockClientHttpResponse;
+import uz.b2c.kapitalbank.commons.observability.interceptor.HttpClientLoggingInterceptor;
 
 import java.io.IOException;
 import java.net.SocketTimeoutException;

@@ -22,12 +22,12 @@ public final class HttpLogMessage extends MapMessage<HttpLogMessage, Object> {
     /** Поля в прежнем формате (до rc3) — только для Kafka-топика, который читают старые потребители. */
     private final TreeMap<String, Object> legacy = new TreeMap<>();
 
-    HttpLogMessage(final String summary) {
+    public HttpLogMessage(final String summary) {
         super(16);
         this.summary = summary;
     }
 
-    HttpLogMessage field(final String key, final Object value) {
+    public HttpLogMessage field(final String key, final Object value) {
         // значения хранятся как есть: статус, длительность и размеры уходят в JSON числами, а не строками
         if (value != null) {
             with(key, value);
@@ -36,7 +36,7 @@ public final class HttpLogMessage extends MapMessage<HttpLogMessage, Object> {
     }
 
     /** Поле прежнего формата для Kafka-топика: в stdout не пишется. */
-    HttpLogMessage legacy(final String key, final Object value) {
+    public HttpLogMessage legacy(final String key, final Object value) {
         if (value != null) {
             legacy.put(key, value);
         }

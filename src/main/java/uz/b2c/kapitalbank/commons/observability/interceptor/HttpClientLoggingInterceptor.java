@@ -1,4 +1,4 @@
-package uz.b2c.kapitalbank.commons.observability;
+package uz.b2c.kapitalbank.commons.observability.interceptor;
 
 import org.apache.logging.log4j.Level;
 import org.apache.logging.log4j.status.StatusLogger;
@@ -8,6 +8,15 @@ import org.springframework.http.HttpRequest;
 import org.springframework.http.client.ClientHttpRequestExecution;
 import org.springframework.http.client.ClientHttpRequestInterceptor;
 import org.springframework.http.client.ClientHttpResponse;
+import uz.b2c.kapitalbank.commons.observability.BodyCapture;
+import uz.b2c.kapitalbank.commons.observability.CapturingClientHttpResponse;
+import uz.b2c.kapitalbank.commons.observability.HttpLogFields;
+import uz.b2c.kapitalbank.commons.observability.HttpLogOutcome;
+import uz.b2c.kapitalbank.commons.observability.HttpLogMessage;
+import uz.b2c.kapitalbank.commons.observability.HttpLogSettings;
+import uz.b2c.kapitalbank.commons.observability.HttpLogSink;
+import uz.b2c.kapitalbank.commons.observability.UriTarget;
+import uz.b2c.kapitalbank.commons.observability.masker.LogTextMasker;
 
 import java.io.IOException;
 import java.net.URI;
@@ -23,8 +32,6 @@ import java.util.concurrent.TimeUnit;
 public class HttpClientLoggingInterceptor implements ClientHttpRequestInterceptor, Ordered {
 
     private static final int CLIENT_ERROR = 400;
-    private static final int HTTP_PORT = 80;
-    private static final int HTTPS_PORT = 443;
 
     static final String LOGGER_NAME = "observability.http.out";
 
@@ -35,7 +42,7 @@ public class HttpClientLoggingInterceptor implements ClientHttpRequestIntercepto
         this(settings, HttpLogSink.logger(LOGGER_NAME));
     }
 
-    HttpClientLoggingInterceptor(final HttpLogSettings settings, final HttpLogSink sink) {
+    public HttpClientLoggingInterceptor(final HttpLogSettings settings, final HttpLogSink sink) {
         this.settings = settings;
         this.sink = sink;
     }
@@ -89,47 +96,13 @@ public class HttpClientLoggingInterceptor implements ClientHttpRequestIntercepto
     }
 
     /** Хост без учётных данных: из URI, а если URI его не разобрал (подчёркивание в имени) — из authority. */
-    static String host(final URI uri) {
-        if (uri.getHost() != null) {
-            return uri.getHost();
-        }
-        String authority = uri.getRawAuthority();
-        if (authority == null) {
-            return null;
-        }
-        int at = authority.lastIndexOf('@');
-        String hostPort = at < 0 ? authority : authority.substring(at + 1);
-        if (hostPort.startsWith("[")) {
-            int end = hostPort.indexOf(']');
-            return end > 0 ? hostPort.substring(0, end + 1) : hostPort;
-        }
-        int colon = hostPort.lastIndexOf(':');
-        return colon < 0 ? hostPort : hostPort.substring(0, colon);
+    public static String host(final URI uri) {
+        return UriTarget.host(uri);
     }
 
     /** Порт из URL или -1, в том числе когда URI не разобрал authority. */
-    static int explicitPort(final URI uri) {
-        if (uri.getHost() != null || uri.getRawAuthority() == null) {
-            return uri.getPort();
-        }
-        String authority = uri.getRawAuthority();
-        String hostPort = authority.substring(authority.lastIndexOf('@') + 1);
-        int colon = hostPort.lastIndexOf(':');
-        if (colon < 0 || hostPort.lastIndexOf(']') > colon) {
-            return -1;
-        }
-        try {
-            return Integer.parseInt(hostPort.substring(colon + 1));
-        } catch (NumberFormatException e) {
-            return -1;
-        }
-    }
-
-    /** Порт по умолчанию для схемы, как требует OpenTelemetry для server.port. */
-    private static Integer defaultPort(final URI uri) {
-        String scheme = uri.getScheme();
-        return "https".equalsIgnoreCase(scheme) ? Integer.valueOf(HTTPS_PORT)
-            : "http".equalsIgnoreCase(scheme) ? Integer.valueOf(HTTP_PORT) : null;
+    public static int explicitPort(final URI uri) {
+        return UriTarget.explicitPort(uri);
     }
 
     private record CapturedResponse(BodyCapture capture, String contentType, long declaredLength) {
@@ -138,7 +111,7 @@ public class HttpClientLoggingInterceptor implements ClientHttpRequestIntercepto
     private void log(final HttpRequest request, final byte[] body, final boolean bodies, final Integer status,
                      final CapturedResponse response, final Exception failure, final long start) {
         try {
-            Level level = HttpServerLoggingFilter.levelOf(failure != null, status == null ? 0 : status);
+            Level level = HttpLogOutcome.levelOf(failure != null, status == null ? 0 : status);
             if (sink.isEnabled(level)) {
                 sink.log(level, buildMessage(request, body, bodies, status, response, failure,
                     TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start)));
@@ -161,7 +134,7 @@ public class HttpClientLoggingInterceptor implements ClientHttpRequestIntercepto
         String target = origin + LogTextMasker.maskPath(uri.getRawPath());
         String query = HttpLogSettings.redactQuery(uri.getRawQuery());
         String outcome = failure != null ? "FAILED (" + failure.getClass().getSimpleName() + ")" : String.valueOf(status);
-        String summary = "HTTP out " + HttpServerLoggingFilter.summaryMethod(request.getMethod().name()) + " " + target + " -> " + outcome + " in " + durationMs + " ms";
+        String summary = "HTTP out " + HttpLogOutcome.summaryMethod(request.getMethod().name()) + " " + target + " -> " + outcome + " in " + durationMs + " ms";
         HttpHeaders headers = request.getHeaders();
         String method = request.getMethod().name();
 
@@ -173,12 +146,12 @@ public class HttpClientLoggingInterceptor implements ClientHttpRequestIntercepto
             // url.full по OpenTelemetry: query с ключами, значения скрыты (REDACTED)
             .field("url.full", query == null ? target : target + "?" + query)
             // IPv6 без скобок, как у входящих; хост проходит маскер текста лога
-            .field("server.address", host == null ? null : LogTextMasker.maskOrPlaceholder(Forwarded.stripPort(host)))
-            .field("server.port", explicitPort >= 0 ? Integer.valueOf(explicitPort) : defaultPort(uri))
+            .field("server.address", UriTarget.serverAddress(host))
+            .field("server.port", explicitPort >= 0 ? Integer.valueOf(explicitPort) : UriTarget.defaultPort(uri))
             .field("http.response.status_code", status)
             .field(HttpLogFields.DURATION_MS, durationMs)
             // error.type по OpenTelemetry: класс исключения, а без него у 4xx и 5xx — код статуса строкой
-            .field("error.type", failure != null ? HttpServerLoggingFilter.errorType(failure)
+            .field("error.type", failure != null ? HttpLogOutcome.errorType(failure)
                 : status != null && status >= CLIENT_ERROR ? String.valueOf(status) : null);
         settings.addRequestHeaders(message, headers.keySet(), headers::get);
         // прежний формат для Kafka-топика (rc1/rc2), порядок полей — как раньше

@@ -6,6 +6,7 @@ import org.apache.logging.log4j.Level;
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
+import uz.b2c.kapitalbank.commons.observability.filter.HttpServerLoggingFilter;
 
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;

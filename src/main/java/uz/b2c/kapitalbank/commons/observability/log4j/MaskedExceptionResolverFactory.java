@@ -9,7 +9,7 @@ import org.apache.logging.log4j.layout.template.json.resolver.EventResolverFacto
 import org.apache.logging.log4j.layout.template.json.resolver.TemplateResolverConfig;
 import org.apache.logging.log4j.layout.template.json.resolver.TemplateResolverFactory;
 import org.apache.logging.log4j.layout.template.json.util.JsonWriter;
-import uz.b2c.kapitalbank.commons.observability.LogTextMasker;
+import uz.b2c.kapitalbank.commons.observability.masker.LogTextMasker;
 
 import java.io.PrintWriter;
 import java.io.StringWriter;

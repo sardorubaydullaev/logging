@@ -8,6 +8,8 @@ import org.springframework.kafka.listener.CompositeRecordInterceptor;
 import org.springframework.kafka.listener.RecordInterceptor;
 import org.springframework.util.ReflectionUtils;
 import uz.b2c.kapitalbank.commons.observability.kafka.KafkaCorrelationPostProcessor;
+import uz.b2c.kapitalbank.commons.observability.masker.JsonBodyMasker;
+import uz.b2c.kapitalbank.commons.observability.masker.LogTextMasker;
 
 import java.lang.reflect.Field;
 import java.nio.charset.StandardCharsets;

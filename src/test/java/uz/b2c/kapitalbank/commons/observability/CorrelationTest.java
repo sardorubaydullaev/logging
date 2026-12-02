@@ -11,6 +11,9 @@ import org.springframework.mock.http.client.MockClientHttpResponse;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.web.client.RestTemplate;
+import uz.b2c.kapitalbank.commons.observability.filter.CorrelationFilter;
+import uz.b2c.kapitalbank.commons.observability.interceptor.CorrelationInterceptor;
+import uz.b2c.kapitalbank.commons.observability.interceptor.HttpClientLoggingInterceptor;
 
 import java.net.URI;
 import java.util.concurrent.atomic.AtomicReference;

@@ -12,6 +12,8 @@ import org.springframework.mock.http.client.MockClientHttpRequest;
 import org.springframework.mock.http.client.MockClientHttpResponse;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
+import uz.b2c.kapitalbank.commons.observability.filter.HttpServerLoggingFilter;
+import uz.b2c.kapitalbank.commons.observability.interceptor.HttpClientLoggingInterceptor;
 
 import java.net.URI;
 import java.nio.charset.StandardCharsets;

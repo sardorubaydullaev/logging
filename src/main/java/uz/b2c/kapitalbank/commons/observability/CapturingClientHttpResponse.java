@@ -11,7 +11,7 @@ import java.io.InputStream;
  * Ответ внешней системы, который копирует первые байты тела по мере чтения приложением
  * и вызывает запись в лог один раз — при закрытии ответа (RestTemplate закрывает его всегда).
  */
-final class CapturingClientHttpResponse implements ClientHttpResponse {
+public final class CapturingClientHttpResponse implements ClientHttpResponse {
 
     private final ClientHttpResponse delegate;
     private final BodyCapture capture;
@@ -19,7 +19,7 @@ final class CapturingClientHttpResponse implements ClientHttpResponse {
     private InputStream body;
     private boolean logged;
 
-    CapturingClientHttpResponse(final ClientHttpResponse delegate, final BodyCapture capture, final Runnable onClose) {
+    public CapturingClientHttpResponse(final ClientHttpResponse delegate, final BodyCapture capture, final Runnable onClose) {
         this.delegate = delegate;
         this.capture = capture;
         this.onClose = onClose;

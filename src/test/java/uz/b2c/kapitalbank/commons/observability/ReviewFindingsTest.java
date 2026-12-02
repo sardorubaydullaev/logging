@@ -11,7 +11,12 @@ import org.springframework.mock.web.MockAsyncContext;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.web.client.RestTemplate;
+import uz.b2c.kapitalbank.commons.observability.filter.HttpServerLoggingFilter;
+import uz.b2c.kapitalbank.commons.observability.interceptor.CorrelationInterceptor;
+import uz.b2c.kapitalbank.commons.observability.interceptor.HttpClientLoggingInterceptor;
 import uz.b2c.kapitalbank.commons.observability.kafka.KafkaCorrelationInterceptors;
+import uz.b2c.kapitalbank.commons.observability.masker.JsonBodyMasker;
+import uz.b2c.kapitalbank.commons.observability.masker.LogTextMasker;
 
 import java.net.URI;
 import java.nio.charset.StandardCharsets;

@@ -1,5 +1,7 @@
-package uz.b2c.kapitalbank.commons.observability;
+package uz.b2c.kapitalbank.commons.observability.masker;
 
+import uz.b2c.kapitalbank.commons.observability.HttpLogProperties;
+import uz.b2c.kapitalbank.commons.observability.MaskingRules;
 import uz.b2c.kapitalbank.commons.observability.MaskingRules.Rule;
 
 import javax.xml.stream.XMLInputFactory;
@@ -32,7 +34,7 @@ import java.util.Deque;
 public final class XmlBodyMasker {
 
     static final String HIDDEN = LogTextMasker.HIDDEN;
-    static final String TRUNCATED_MARK = LogTextMasker.TRUNCATED_MARK;
+    public static final String TRUNCATED_MARK = LogTextMasker.TRUNCATED_MARK;
 
     /** Атрибуты, значение которых — имя поля в формате «имя–значение». */
     private static final java.util.Set<String> KEY_ATTRIBUTES = java.util.Set.of("name", "key", "field", "param");

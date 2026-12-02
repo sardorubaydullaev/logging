@@ -1,3 +1,5 @@
 uz.b2c.kapitalbank.commons.observability.autoconfigure.ObservabilityAutoConfiguration
+uz.b2c.kapitalbank.commons.observability.autoconfigure.ReactiveObservabilityAutoConfiguration
+uz.b2c.kapitalbank.commons.observability.autoconfigure.GatewayObservabilityAutoConfiguration
 uz.b2c.kapitalbank.commons.observability.autoconfigure.ObservabilityStatusAutoConfiguration
 uz.b2c.kapitalbank.commons.observability.platform.SwaggerAutoConfiguration

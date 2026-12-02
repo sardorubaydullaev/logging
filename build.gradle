@@ -7,7 +7,7 @@ plugins {
 group = 'uz.b2c.kapitalbank.commons'
 // 1.x — логи в stdout и в прежний Kafka-топик; 2.0 — только stdout, когда логи собирает Vector (ломающее изменение).
 // Пилот на одном сервисе — release candidate; после пилота 1.0.0.
-version = '1.0.0-rc7'
+version = '1.0.0-rc9'
 
 java {
     toolchain {
@@ -64,6 +64,14 @@ dependencies {
     compileOnly 'org.springframework.boot:spring-boot-autoconfigure'
     compileOnly 'org.springframework:spring-webmvc'
     compileOnly 'jakarta.servlet:jakarta.servlet-api'
+    // реактивные сервисы (WebFlux, Spring Cloud Gateway): фильтры, WebClient и Reactor Context
+    compileOnly 'org.springframework:spring-webflux'
+    compileOnly 'io.projectreactor:reactor-core'
+    // перенос correlationId между реактивными потоками; сервису приходит с micrometer-tracing (зависимость выше)
+    compileOnly 'io.micrometer:context-propagation'
+    // только SPI gateway (GlobalFilter, HttpHeadersFilter, ServerWebExchangeUtils) — он одинаков в 4.0–4.1;
+    // версия как у пилотного gateway, в сервисе её задаёт его собственный BOM Spring Cloud
+    compileOnly 'org.springframework.cloud:spring-cloud-gateway-server:4.1.5'
     compileOnly 'com.fasterxml.jackson.core:jackson-core'
     compileOnly 'org.slf4j:slf4j-api'
     // резолверы маскирования для JSON-шаблона log4j2 — плагины log4j-core
@@ -78,6 +86,10 @@ dependencies {
 
     testImplementation 'org.springframework.boot:spring-boot-starter-test'
     testImplementation 'org.springframework.boot:spring-boot-starter-web'
+    testImplementation 'org.springframework.boot:spring-boot-starter-webflux'
+    testImplementation 'org.springframework.cloud:spring-cloud-gateway-server:4.1.5'
+    testImplementation 'io.projectreactor:reactor-test'
+    testImplementation 'io.micrometer:context-propagation'
     testImplementation 'org.springframework.kafka:spring-kafka'
 }
 
@@ -111,7 +123,10 @@ def e2eTest = tasks.register('e2eTest', Test) {
     group = 'verification'
     useJUnitPlatform()
     testClassesDirs = sourceSets.test.output.classesDirs
-    classpath = sourceSets.test.runtimeClasspath
+    // сквозные тесты поднимают сервлетное приложение Spring Boot, а gateway нужен только модульным тестам
+    // фильтров gateway. На classpath сервлетного приложения его автоконфигурации не нужны и без необязательной
+    // для него spring-cloud-commons ломают запуск контекста (ReactiveLoadBalancer в их аннотациях)
+    classpath = sourceSets.test.runtimeClasspath.filter { !it.name.startsWith('spring-cloud-gateway') }
     include '**/e2e/**'
     // каждый сквозной тест — в своей JVM: Spring Boot перенастраивает log4j2 глобально
     forkEvery = 1

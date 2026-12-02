@@ -28,6 +28,9 @@ public final class HttpLogFields {
     /** Устройство клиента из заголовка {@code DeviceId}. {@code device.id} в OpenTelemetry означает другое. */
     public static final String DEVICE_ID = NAMESPACE + "device_id";
 
+    /** Идентификатор маршрута Spring Cloud Gateway, по которому запрос ушёл во внешнюю систему. */
+    public static final String GATEWAY_ROUTE_ID = NAMESPACE + "gateway.route_id";
+
     /** Префикс полей MapMessage приложения: {@code log.info(new MapMessage<>().with("orderId", 42))}. */
     public static final String DATA_PREFIX = NAMESPACE + "data.";
 

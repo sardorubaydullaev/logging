@@ -4,6 +4,10 @@ import jakarta.servlet.http.HttpServletResponse;
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
+import uz.b2c.kapitalbank.commons.observability.filter.HttpServerLoggingFilter;
+import uz.b2c.kapitalbank.commons.observability.masker.JsonBodyMasker;
+import uz.b2c.kapitalbank.commons.observability.masker.LogTextMasker;
+import uz.b2c.kapitalbank.commons.observability.masker.XmlBodyMasker;
 
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;

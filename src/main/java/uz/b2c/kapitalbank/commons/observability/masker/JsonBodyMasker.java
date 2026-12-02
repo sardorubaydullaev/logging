@@ -1,4 +1,4 @@
-package uz.b2c.kapitalbank.commons.observability;
+package uz.b2c.kapitalbank.commons.observability.masker;
 
 import com.fasterxml.jackson.core.JsonFactory;
 import com.fasterxml.jackson.core.JsonGenerator;
@@ -6,6 +6,8 @@ import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.core.JsonStreamContext;
 import com.fasterxml.jackson.core.JsonToken;
 
+import uz.b2c.kapitalbank.commons.observability.HttpLogProperties;
+import uz.b2c.kapitalbank.commons.observability.MaskingRules;
 import uz.b2c.kapitalbank.commons.observability.MaskingRules.Rule;
 
 import java.io.IOException;
@@ -31,7 +33,7 @@ import java.io.StringWriter;
 public final class JsonBodyMasker {
 
     static final String HIDDEN = LogTextMasker.HIDDEN;
-    static final String TRUNCATED_MARK = LogTextMasker.TRUNCATED_MARK;
+    public static final String TRUNCATED_MARK = LogTextMasker.TRUNCATED_MARK;
 
     private static final java.util.Set<String> KEY_FIELDS = java.util.Set.of("name", "key", "field", "param");
     private static final java.util.Set<String> VALUE_FIELDS = java.util.Set.of("value", "val");
@@ -55,7 +57,7 @@ public final class JsonBodyMasker {
         this(MaskingRules.of(masking));
     }
 
-    MaskingRules rules() {
+    public MaskingRules rules() {
         return rules;
     }
 

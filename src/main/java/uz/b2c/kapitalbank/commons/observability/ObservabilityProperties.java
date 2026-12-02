@@ -124,6 +124,27 @@ public class ObservabilityProperties {
          */
         private List<String> userContextHosts = new ArrayList<>();
 
+        /**
+         * Реактивные сервисы (WebFlux, gateway): переносить ли идентификаторы корреляции между потоками, чтобы
+         * {@code log.info(...)} в коде сервиса писался с correlationId. Включает
+         * {@code Hooks.enableAutomaticContextPropagation()} Reactor — настройка глобальная для приложения,
+         * поэтому её можно выключить. У сервлетных сервисов не действует.
+         */
+        private boolean reactiveContextPropagation = true;
+
+        /**
+         * Реактивные сервисы: заголовки, из которых берётся correlationId входящего запроса, по порядку поиска.
+         * У сервиса за gateway это {@code correlationId}, а у gateway — {@code X-Request-Id} от мобильного
+         * приложения, как читала прежняя реактивная библиотека.
+         */
+        private List<String> idHeaders = new ArrayList<>(CorrelationHeaders.DEFAULT_ID_HEADERS);
+
+        /**
+         * Реактивные сервисы: заголовки, из которых берётся clientDeviceId, по порядку поиска. Если устройство
+         * не прислано, clientDeviceId равен correlationId.
+         */
+        private List<String> deviceIdHeaders = new ArrayList<>(CorrelationHeaders.DEFAULT_DEVICE_ID_HEADERS);
+
         public boolean isEnabled() {
             return enabled;
         }
@@ -138,6 +159,35 @@ public class ObservabilityProperties {
 
         public void setUserContextHosts(final List<String> userContextHosts) {
             this.userContextHosts = userContextHosts;
+        }
+
+        public boolean isReactiveContextPropagation() {
+            return reactiveContextPropagation;
+        }
+
+        public void setReactiveContextPropagation(final boolean reactiveContextPropagation) {
+            this.reactiveContextPropagation = reactiveContextPropagation;
+        }
+
+        public List<String> getIdHeaders() {
+            return idHeaders;
+        }
+
+        public void setIdHeaders(final List<String> idHeaders) {
+            this.idHeaders = idHeaders;
+        }
+
+        public List<String> getDeviceIdHeaders() {
+            return deviceIdHeaders;
+        }
+
+        public void setDeviceIdHeaders(final List<String> deviceIdHeaders) {
+            this.deviceIdHeaders = deviceIdHeaders;
+        }
+
+        /** Собранные заголовки корреляции для реактивных фильтров. */
+        public CorrelationHeaders headers() {
+            return new CorrelationHeaders(idHeaders, deviceIdHeaders);
         }
     }
 }

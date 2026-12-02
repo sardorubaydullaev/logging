@@ -11,7 +11,7 @@ import org.apache.logging.log4j.layout.template.json.resolver.TemplateResolverFa
 import org.apache.logging.log4j.layout.template.json.util.JsonWriter;
 import org.apache.logging.log4j.message.Message;
 import uz.b2c.kapitalbank.commons.observability.HttpLogMessage;
-import uz.b2c.kapitalbank.commons.observability.LogTextMasker;
+import uz.b2c.kapitalbank.commons.observability.masker.LogTextMasker;
 
 /**
  * Резолвер JSON-шаблона {@code "$resolver": "maskedMessage"}: текст сообщения после маскирования ПДн.

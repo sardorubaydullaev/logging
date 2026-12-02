@@ -1,5 +1,8 @@
 package uz.b2c.kapitalbank.commons.observability;
 
+import uz.b2c.kapitalbank.commons.observability.masker.JsonBodyMasker;
+import uz.b2c.kapitalbank.commons.observability.masker.LogTextMasker;
+
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
@@ -58,7 +61,7 @@ public final class MaskingRules {
     }
 
     /** Более строгое из двух правил; {@code null} — поле не ПДн. */
-    static Rule stricter(final Rule a, final Rule b) {
+    public static Rule stricter(final Rule a, final Rule b) {
         if (a == null) {
             return b;
         }
@@ -160,7 +163,7 @@ public final class MaskingRules {
         "fnames", "mname");
 
     /** Объекты, у которых поле {@code name} — имя человека: {"client":{"name":"…"}}. */
-    static final Set<String> PERSON_OBJECTS = Set.of(
+    public static final Set<String> PERSON_OBJECTS = Set.of(
         "client", "customer", "card", "holder", "cardholder", "owner", "sender", "receiver", "recipient",
         "beneficiary", "payer", "payee", "user", "person", "profile");
 
@@ -182,7 +185,7 @@ public final class MaskingRules {
     private final List<PathRule> teamPaths;
     private final Map<String, Optional<Rule>> cache = new ConcurrentHashMap<>();
 
-    record PathRule(String[] segments, Rule rule) {
+    public record PathRule(String[] segments, Rule rule) {
     }
 
     private MaskingRules(final Map<String, Rule> teamNames, final List<PathRule> teamPaths) {
@@ -289,7 +292,7 @@ public final class MaskingRules {
         return true;
     }
 
-    List<PathRule> pathRules() {
+    public List<PathRule> pathRules() {
         return teamPaths;
     }
 
@@ -497,7 +500,7 @@ public final class MaskingRules {
         }
     }
 
-    static String normalize(final String name) {
+    public static String normalize(final String name) {
         return String.join("", words(name));
     }
 
@@ -520,7 +523,7 @@ public final class MaskingRules {
         }
     }
 
-    static String lower(final String text) {
+    public static String lower(final String text) {
         return text.toLowerCase(Locale.ROOT);
     }
 }

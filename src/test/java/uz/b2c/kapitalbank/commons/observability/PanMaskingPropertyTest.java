@@ -6,6 +6,9 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import java.nio.charset.StandardCharsets;
 import java.util.Random;
 import org.junit.jupiter.api.Test;
+import uz.b2c.kapitalbank.commons.observability.masker.JsonBodyMasker;
+import uz.b2c.kapitalbank.commons.observability.masker.LogTextMasker;
+import uz.b2c.kapitalbank.commons.observability.masker.XmlBodyMasker;
 
 /**
  * Свойство PCI DSS для текстового маскера: какой бы текст ни окружал номер карты — дата, сумма, время, телефон,

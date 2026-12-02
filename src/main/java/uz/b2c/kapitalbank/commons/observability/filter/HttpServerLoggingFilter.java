@@ -1,4 +1,4 @@
-package uz.b2c.kapitalbank.commons.observability;
+package uz.b2c.kapitalbank.commons.observability.filter;
 
 import jakarta.servlet.AsyncEvent;
 import jakarta.servlet.AsyncListener;
@@ -14,6 +14,15 @@ import org.apache.logging.log4j.status.StatusLogger;
 import org.springframework.web.filter.OncePerRequestFilter;
 import org.springframework.web.method.HandlerMethod;
 import org.springframework.web.servlet.HandlerMapping;
+import uz.b2c.kapitalbank.commons.observability.Forwarded;
+import uz.b2c.kapitalbank.commons.observability.HttpLogFields;
+import uz.b2c.kapitalbank.commons.observability.HttpLogMessage;
+import uz.b2c.kapitalbank.commons.observability.HttpLogOutcome;
+import uz.b2c.kapitalbank.commons.observability.HttpLogSettings;
+import uz.b2c.kapitalbank.commons.observability.HttpLogSink;
+import uz.b2c.kapitalbank.commons.observability.masker.LogTextMasker;
+import uz.b2c.kapitalbank.commons.observability.wrapper.CapturingRequestWrapper;
+import uz.b2c.kapitalbank.commons.observability.wrapper.CapturingResponseWrapper;
 
 import java.io.IOException;
 import java.util.ArrayList;
@@ -56,7 +65,7 @@ public class HttpServerLoggingFilter extends OncePerRequestFilter {
         this(settings, HttpLogSink.logger(LOGGER_NAME));
     }
 
-    HttpServerLoggingFilter(final HttpLogSettings settings, final HttpLogSink sink) {
+    public HttpServerLoggingFilter(final HttpLogSettings settings, final HttpLogSink sink) {
         this.settings = settings;
         this.sink = sink;
     }
@@ -129,12 +138,12 @@ public class HttpServerLoggingFilter extends OncePerRequestFilter {
     }
 
     /** error.type по OpenTelemetry: тип исключения обработчика, а не обёртка контейнера ServletException. */
-    static String errorType(final Throwable failure) {
+    public static String errorType(final Throwable failure) {
         Throwable cause = failure;
         while (cause instanceof ServletException && cause.getCause() != null && cause.getCause() != cause) {
             cause = cause.getCause();
         }
-        return cause.getClass().getName();
+        return HttpLogOutcome.errorType(cause);
     }
 
     private void finish(final HttpServletRequest request, final HttpServletResponse response,
@@ -243,7 +252,7 @@ public class HttpServerLoggingFilter extends OncePerRequestFilter {
     }
 
     /** Путь без context-path: шаблоны exclude-paths и body-paths пишутся относительно приложения. */
-    static String pathWithinApplication(final HttpServletRequest request) {
+    public static String pathWithinApplication(final HttpServletRequest request) {
         String uri = request.getRequestURI();
         String context = request.getContextPath();
         return uri != null && context != null && !context.isEmpty() && uri.startsWith(context)
@@ -314,14 +323,8 @@ public class HttpServerLoggingFilter extends OncePerRequestFilter {
         }
     }
 
-    static Level levelOf(final boolean failed, final int status) {
-        Level level = Level.INFO;
-        if (failed || status >= SERVER_ERROR) {
-            level = Level.ERROR;
-        } else if (status >= CLIENT_ERROR) {
-            level = Level.WARN;
-        }
-        return level;
+    public static Level levelOf(final boolean failed, final int status) {
+        return HttpLogOutcome.levelOf(failed, status);
     }
 
     private HttpLogMessage buildMessage(final HttpServletRequest request, final HttpServletResponse response,
@@ -417,7 +420,7 @@ public class HttpServerLoggingFilter extends OncePerRequestFilter {
 
     /** Метод для message: нестандартный — через маскер, как в http.request.method_original. */
     static String summaryMethod(final String method) {
-        return HttpLogSettings.knownMethod(method) ? method : LogTextMasker.maskOrPlaceholder(method);
+        return HttpLogOutcome.summaryMethod(method);
     }
 
     private static String userAgent(final HttpServletRequest request) {

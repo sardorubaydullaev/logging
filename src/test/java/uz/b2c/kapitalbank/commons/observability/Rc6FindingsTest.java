@@ -27,6 +27,13 @@ import uz.b2c.kapitalbank.commons.observability.autoconfigure.ObservabilityAutoC
 import uz.b2c.kapitalbank.commons.observability.kafka.KafkaCorrelationInterceptors;
 import uz.b2c.kapitalbank.commons.observability.kafka.KafkaCorrelationPostProcessor;
 import uz.b2c.kapitalbank.commons.observability.log4j.MaskedExceptionResolverFactoryAccess;
+import uz.b2c.kapitalbank.commons.observability.filter.HttpServerLoggingFilter;
+import uz.b2c.kapitalbank.commons.observability.interceptor.CorrelationInterceptor;
+import uz.b2c.kapitalbank.commons.observability.interceptor.CorrelationInterceptorAccess;
+import uz.b2c.kapitalbank.commons.observability.interceptor.HttpClientLoggingInterceptor;
+import uz.b2c.kapitalbank.commons.observability.masker.JsonBodyMasker;
+import uz.b2c.kapitalbank.commons.observability.masker.LogTextMasker;
+import uz.b2c.kapitalbank.commons.observability.masker.MaskerAccess;
 
 /**
  * Ревью 2026-11-27: обещания README и защиты ПДн, которые не закрывал ни один тест (мутанты выживали), и находки
@@ -109,14 +116,14 @@ class Rc6FindingsTest {
     @Test
     void userContextGoesOnlyToConfiguredHosts() {
         CorrelationInterceptor interceptor = new CorrelationInterceptor(List.of("*.svc.cluster.local", "partner-*"));
-        assertThat(interceptor.userContextAllowed("cards.svc.cluster.local")).isTrue();
-        assertThat(interceptor.userContextAllowed("partner-humo")).isTrue();
-        assertThat(interceptor.userContextAllowed("evil.example.com")).isFalse();
+        assertThat(CorrelationInterceptorAccess.userContextAllowed(interceptor, "cards.svc.cluster.local")).isTrue();
+        assertThat(CorrelationInterceptorAccess.userContextAllowed(interceptor, "partner-humo")).isTrue();
+        assertThat(CorrelationInterceptorAccess.userContextAllowed(interceptor, "evil.example.com")).isFalse();
 
         new WebApplicationContextRunner()
             .withConfiguration(AutoConfigurations.of(ObservabilityAutoConfiguration.class))
             .withPropertyValues("lib.observability.correlation.user-context-hosts=*.svc.cluster.local")
-            .run(context -> assertThat(context.getBean(CorrelationInterceptor.class).userContextAllowed("evil.example.com"))
+            .run(context -> assertThat(CorrelationInterceptorAccess.userContextAllowed(context.getBean(CorrelationInterceptor.class), "evil.example.com"))
                 .as("user-context-hosts из настроек применяется").isFalse());
     }
 
@@ -156,15 +163,15 @@ class Rc6FindingsTest {
     @Test
     void valueRulesKeepTheirPromises() {
         // TAIL: значение из 4 символов скрывается целиком, а не показывается «последними 4»
-        assertThat(LogTextMasker.maskTail("1234")).isEqualTo("***");
-        assertThat(LogTextMasker.maskTail("12345")).isEqualTo("***2345");
+        assertThat(MaskerAccess.maskTail("1234")).isEqualTo("***");
+        assertThat(MaskerAccess.maskTail("12345")).isEqualTo("***2345");
         // URL: без учётных данных
-        assertThat(LogTextMasker.maskUrl("https://user:pass@host.uz/p?a=1")).doesNotContain("pass").doesNotContain("user:");
+        assertThat(MaskerAccess.maskUrl("https://user:pass@host.uz/p?a=1")).doesNotContain("pass").doesNotContain("user:");
         // код подтверждения — 4–8 цифр в любом виде (README)
         for (String code : List.of("1234", "123456", "1234567", "12345678")) {
-            assertThat(LogTextMasker.maskValue(Rule.DIGITS, code, false, rules)).as(code).isEqualTo("***");
+            assertThat(MaskerAccess.maskValue(Rule.DIGITS, code, false, rules)).as(code).isEqualTo("***");
         }
-        assertThat(LogTextMasker.maskValue(Rule.DIGITS, "CARD_EXPIRED", true, rules)).isEqualTo("CARD_EXPIRED");
+        assertThat(MaskerAccess.maskValue(Rule.DIGITS, "CARD_EXPIRED", true, rules)).isEqualTo("CARD_EXPIRED");
     }
 
     @Test

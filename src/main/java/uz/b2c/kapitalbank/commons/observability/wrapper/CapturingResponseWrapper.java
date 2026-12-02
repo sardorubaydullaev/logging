@@ -1,9 +1,10 @@
-package uz.b2c.kapitalbank.commons.observability;
+package uz.b2c.kapitalbank.commons.observability.wrapper;
 
 import jakarta.servlet.ServletOutputStream;
 import jakarta.servlet.WriteListener;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.servlet.http.HttpServletResponseWrapper;
+import uz.b2c.kapitalbank.commons.observability.BodyCapture;
 
 import java.io.IOException;
 import java.io.PrintWriter;
@@ -21,7 +22,7 @@ import java.nio.charset.StandardCharsets;
  * {@code resetBuffer()} и {@code sendError()} отменяют ровно то, что отменили бы без библиотеки, а захват для лога
  * сбрасывается вместе с ними.
  */
-final class CapturingResponseWrapper extends HttpServletResponseWrapper {
+public final class CapturingResponseWrapper extends HttpServletResponseWrapper {
 
     private final BodyCapture capture;
     private ServletOutputStream stream;
@@ -29,17 +30,17 @@ final class CapturingResponseWrapper extends HttpServletResponseWrapper {
     private boolean errorSent;
     private long declaredLength = -1;
 
-    CapturingResponseWrapper(final HttpServletResponse response, final int limit) {
+    public CapturingResponseWrapper(final HttpServletResponse response, final int limit) {
         super(response);
         this.capture = new BodyCapture(limit);
     }
 
-    BodyCapture capture() {
+    public BodyCapture capture() {
         return capture;
     }
 
     /** Content-Length, который объявило приложение, или -1: размер тела по сети для http.response.body.size. */
-    long declaredLength() {
+    public long declaredLength() {
         return declaredLength;
     }
 
@@ -90,7 +91,7 @@ final class CapturingResponseWrapper extends HttpServletResponseWrapper {
     }
 
     /** Ответ отдан через sendError: тело напишет страница ошибки (в Spring Boot — /error) уже после цепочки. */
-    boolean errorSent() {
+    public boolean errorSent() {
         return errorSent;
     }
 
@@ -170,7 +171,7 @@ final class CapturingResponseWrapper extends HttpServletResponseWrapper {
      * Раньше дописывал буфер собственного writer. Буфера больше нет — writer пишет прямо в контейнер, который сам
      * отправит остаток в конце запроса; метод оставлен пустым, чтобы не коммитить ответ раньше контейнера.
      */
-    void flushWriter() {
+    public void flushWriter() {
         // буфера нет
     }
 

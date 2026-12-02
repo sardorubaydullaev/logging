@@ -22,10 +22,10 @@ import org.springframework.mock.http.client.MockClientHttpResponse;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.web.servlet.HandlerMapping;
-import uz.b2c.kapitalbank.commons.observability.HttpClientLoggingInterceptor;
+import uz.b2c.kapitalbank.commons.observability.interceptor.HttpClientLoggingInterceptor;
 import uz.b2c.kapitalbank.commons.observability.HttpLogProperties;
 import uz.b2c.kapitalbank.commons.observability.HttpLogSettings;
-import uz.b2c.kapitalbank.commons.observability.HttpServerLoggingFilter;
+import uz.b2c.kapitalbank.commons.observability.filter.HttpServerLoggingFilter;
 import uz.b2c.kapitalbank.commons.observability.autoconfigure.ObservabilityAutoConfiguration;
 import uz.b2c.kapitalbank.commons.observability.autoconfigure.ObservabilityStatusAutoConfiguration;
 

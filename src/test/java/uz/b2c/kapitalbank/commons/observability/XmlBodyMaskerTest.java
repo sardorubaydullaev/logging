@@ -1,6 +1,7 @@
 package uz.b2c.kapitalbank.commons.observability;
 
 import org.junit.jupiter.api.Test;
+import uz.b2c.kapitalbank.commons.observability.masker.XmlBodyMasker;
 
 import java.nio.charset.StandardCharsets;
 import java.util.Set;

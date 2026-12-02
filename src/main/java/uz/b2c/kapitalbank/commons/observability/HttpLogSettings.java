@@ -4,6 +4,9 @@ import com.fasterxml.jackson.core.JsonFactory;
 import com.fasterxml.jackson.core.JsonGenerator;
 import org.apache.logging.log4j.LogManager;
 import org.springframework.util.AntPathMatcher;
+import uz.b2c.kapitalbank.commons.observability.masker.JsonBodyMasker;
+import uz.b2c.kapitalbank.commons.observability.masker.LogTextMasker;
+import uz.b2c.kapitalbank.commons.observability.masker.XmlBodyMasker;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -71,20 +74,20 @@ public final class HttpLogSettings {
      * Писать ли тела в эту запись. У ошибок (4xx, 5xx, исключение) — всегда, это не настраивается.
      * У успешных обменов — только при {@code bodies=ALWAYS} и пути из body-paths.
      */
-    boolean includeBodies(final Integer status, final boolean failed, final String path) {
+    public boolean includeBodies(final Integer status, final boolean failed, final String path) {
         return failed || (status != null && status >= CLIENT_ERROR) || successBodies(path);
     }
 
     /** Тела успешных обменов для этого пути: {@code bodies=ALWAYS} и путь из body-paths. */
-    boolean successBodies(final String path) {
+    public boolean successBodies(final String path) {
         return bodies == HttpLogProperties.Bodies.ALWAYS && path != null && matchesAny(bodyPaths, path);
     }
 
-    int maxBodyBytes() {
+    public int maxBodyBytes() {
         return maxBodyBytes;
     }
 
-    boolean isExcluded(final String path) {
+    public boolean isExcluded(final String path) {
         return path != null && matchesAny(excludePaths, path);
     }
 
@@ -100,7 +103,7 @@ public final class HttpLogSettings {
     /**
      * Тело для лога: замаскированный JSON или XML, либо только тип и размер для остальных типов.
      */
-    String renderBody(final BodyCapture capture, final String contentType) {
+    public String renderBody(final BodyCapture capture, final String contentType) {
         String rendered = null;
         if (capture != null && capture.total() > 0) {
             rendered = render(capture.buffer(), capture.size(), capture.truncated(), capture.total(), contentType);
@@ -108,7 +111,7 @@ public final class HttpLogSettings {
         return rendered;
     }
 
-    String renderBody(final byte[] body, final String contentType) {
+    public String renderBody(final byte[] body, final String contentType) {
         String rendered = null;
         if (body != null && body.length > 0) {
             int length = Math.min(body.length, maxBodyBytes);
@@ -145,7 +148,7 @@ public final class HttpLogSettings {
     }
 
     /** Разбирает тело формы {@code a=1&b=2}; %XX и '+' декодируются в заданной кодировке. */
-    static Map<String, String[]> parseForm(final byte[] data, final int length, final java.nio.charset.Charset charset) {
+    public static Map<String, String[]> parseForm(final byte[] data, final int length, final java.nio.charset.Charset charset) {
         Map<String, String[]> result = new java.util.LinkedHashMap<>();
         String text = new String(data, 0, Math.min(length, data.length), java.nio.charset.StandardCharsets.ISO_8859_1);
         for (String pair : text.split("&")) {
@@ -176,7 +179,7 @@ public final class HttpLogSettings {
     /**
      * Параметры формы POST как замаскированный JSON: правила применяются по именам параметров, как к полям JSON.
      */
-    String renderForm(final Map<String, String[]> parameters) {
+    public String renderForm(final Map<String, String[]> parameters) {
         if (parameters == null || parameters.isEmpty()) {
             return null;
         }
@@ -213,7 +216,7 @@ public final class HttpLogSettings {
     /**
      * Прежний формат заголовков для Kafka-топика (rc1/rc2): {@code Имя=значение; Имя=значение}, первое значение.
      */
-    <T> String renderHeaders(final Iterable<String> names, final Function<String, T> valueOf) {
+    public <T> String renderHeaders(final Iterable<String> names, final Function<String, T> valueOf) {
         StringBuilder result = new StringBuilder();
         for (String name : names) {
             if (name != null && allowedHeaders.contains(name.toLowerCase(Locale.ROOT)) && !isSecretHeader(name)) {
@@ -230,7 +233,7 @@ public final class HttpLogSettings {
      * Разрешённые заголовки запроса — по полю на заголовок, как в OpenTelemetry: {@code http.request.header.<имя>},
      * имя в нижнем регистре, значение — массив строк (у заголовка бывает несколько значений). Значения маскируются.
      */
-    void addRequestHeaders(final HttpLogMessage message, final Iterable<String> names,
+    public void addRequestHeaders(final HttpLogMessage message, final Iterable<String> names,
                            final Function<String, ? extends Iterable<String>> valuesOf) {
         for (String name : names) {
             if (name == null) {
@@ -256,7 +259,7 @@ public final class HttpLogSettings {
      * Бизнес-код ошибки из уже замаскированного JSON-тела ответа: верхнеуровневое {@code code}, {@code errorCode},
      * {@code error_code} или {@code error.code}. Скрытое маскированием значение и длинный текст кодом не считаются.
      */
-    static String errorCode(final String maskedJson) {
+    public static String errorCode(final String maskedJson) {
         if (maskedJson == null || maskedJson.isEmpty() || maskedJson.charAt(0) != '{') {
             return null;
         }
@@ -302,11 +305,11 @@ public final class HttpLogSettings {
      * Метод по OpenTelemetry: известный — как есть, любой другой — {@code _OTHER}, а исходный пишется в
      * {@code http.request.method_original}.
      */
-    static String otelMethod(final String method) {
+    public static String otelMethod(final String method) {
         return method != null && KNOWN_METHODS.contains(method) ? method : "_OTHER";
     }
 
-    static boolean knownMethod(final String method) {
+    public static boolean knownMethod(final String method) {
         return method != null && KNOWN_METHODS.contains(method);
     }
 
@@ -315,7 +318,7 @@ public final class HttpLogSettings {
      * скрывать значения чувствительных параметров с сохранением ключа; в запросах банка ПДн бывают в любом параметре,
      * поэтому скрываются все значения. Ключ проходит маскер текста лога.
      */
-    static String redactQuery(final String rawQuery) {
+    public static String redactQuery(final String rawQuery) {
         if (rawQuery == null || rawQuery.isEmpty()) {
             return null;
         }
@@ -353,7 +356,7 @@ public final class HttpLogSettings {
     }
 
     /** {@code HTTP/1.1} → {@code 1.1}, {@code HTTP/2.0} → {@code 2}, как в примерах OpenTelemetry. */
-    static String protocolVersion(final String protocol) {
+    public static String protocolVersion(final String protocol) {
         if (protocol == null) {
             return null;
         }
@@ -425,7 +428,7 @@ public final class HttpLogSettings {
      * Кодировка для разбора тела: из Content-Type, а если она неизвестна или записана с ошибкой — UTF-8. Кодировку
      * задаёт клиент, и неверное имя не должно стирать запись об обмене.
      */
-    static java.nio.charset.Charset decoding(final String charset) {
+    public static java.nio.charset.Charset decoding(final String charset) {
         try {
             return charset != null && java.nio.charset.Charset.isSupported(charset)
                 ? java.nio.charset.Charset.forName(charset) : java.nio.charset.StandardCharsets.UTF_8;

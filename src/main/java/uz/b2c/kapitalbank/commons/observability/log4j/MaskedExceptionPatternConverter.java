@@ -7,7 +7,7 @@ import org.apache.logging.log4j.core.config.plugins.Plugin;
 import org.apache.logging.log4j.core.pattern.ConverterKeys;
 import org.apache.logging.log4j.core.pattern.LogEventPatternConverter;
 import org.apache.logging.log4j.core.pattern.PatternConverter;
-import uz.b2c.kapitalbank.commons.observability.LogTextMasker;
+import uz.b2c.kapitalbank.commons.observability.masker.LogTextMasker;
 
 /**
  * {@code %maskedEx} для текстового формата: стек исключения после маскирования ПДн. Встроенный вывод исключения

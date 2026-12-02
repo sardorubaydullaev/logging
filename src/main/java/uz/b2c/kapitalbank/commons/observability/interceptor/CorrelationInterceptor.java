@@ -1,4 +1,4 @@
-package uz.b2c.kapitalbank.commons.observability;
+package uz.b2c.kapitalbank.commons.observability.interceptor;
 
 import org.slf4j.MDC;
 import org.springframework.core.Ordered;
@@ -7,10 +7,11 @@ import org.springframework.http.HttpRequest;
 import org.springframework.http.client.ClientHttpRequestExecution;
 import org.springframework.http.client.ClientHttpRequestInterceptor;
 import org.springframework.http.client.ClientHttpResponse;
+import uz.b2c.kapitalbank.commons.observability.Correlation;
+import uz.b2c.kapitalbank.commons.observability.HostMatcher;
 
 import java.io.IOException;
 import java.util.List;
-import java.util.Locale;
 
 /**
  * Передаёт идентификаторы корреляции в исходящие вызовы RestTemplate: correlationId и clientDeviceId,
@@ -29,7 +30,7 @@ public class CorrelationInterceptor implements ClientHttpRequestInterceptor, Ord
      * @param userContextHosts хосты, которым передаются UserGuid и DeviceId; пусто — всем
      */
     public CorrelationInterceptor(final List<String> userContextHosts) {
-        this.userContextHosts = userContextHosts.stream().map(h -> h.toLowerCase(Locale.ROOT).trim()).toList();
+        this.userContextHosts = HostMatcher.normalize(userContextHosts);
     }
 
     @Override
@@ -58,21 +59,7 @@ public class CorrelationInterceptor implements ClientHttpRequestInterceptor, Ord
     }
 
     boolean userContextAllowed(final String host) {
-        if (userContextHosts.isEmpty()) {
-            return true;
-        }
-        String lower = host == null ? "" : host.toLowerCase(Locale.ROOT);
-        return userContextHosts.stream().anyMatch(pattern -> matches(pattern, lower));
-    }
-
-    private static boolean matches(final String pattern, final String host) {
-        if (pattern.startsWith("*")) {
-            return host.endsWith(pattern.substring(1));
-        }
-        if (pattern.endsWith("*")) {
-            return host.startsWith(pattern.substring(0, pattern.length() - 1));
-        }
-        return host.equals(pattern);
+        return HostMatcher.allowed(userContextHosts, host);
     }
 
     private static void setIfPresent(final HttpHeaders headers, final String name, final String value) {

@@ -7,6 +7,9 @@ import java.util.List;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
 import uz.b2c.kapitalbank.commons.observability.MaskingRules.Rule;
+import uz.b2c.kapitalbank.commons.observability.masker.JsonBodyMasker;
+import uz.b2c.kapitalbank.commons.observability.masker.LogTextMasker;
+import uz.b2c.kapitalbank.commons.observability.masker.XmlBodyMasker;
 
 /**
  * Находки ревью 2026-11-26: сужение authorization (HIGH-1), расширение базы ослабляло поля команды (HIGH-2),

@@ -1,5 +1,6 @@
-package uz.b2c.kapitalbank.commons.observability;
+package uz.b2c.kapitalbank.commons.observability.masker;
 
+import uz.b2c.kapitalbank.commons.observability.MaskingRules;
 import uz.b2c.kapitalbank.commons.observability.MaskingRules.Rule;
 
 /**
@@ -22,10 +23,10 @@ import uz.b2c.kapitalbank.commons.observability.MaskingRules.Rule;
 public final class LogTextMasker {
 
     static final String HIDDEN = "***";
-    static final String TRUNCATED_MARK = "...[truncated]";
+    public static final String TRUNCATED_MARK = "...[truncated]";
 
     /** Дальше этой длины текст не маскируется, а обрезается: формат лога всё равно обрезает строки раньше. */
-    static final int MAX_LENGTH = 32_768;
+    public static final int MAX_LENGTH = 32_768;
 
     private static final int PAN_MIN = 13;
     private static final int PAN_MAX = 19;
@@ -810,7 +811,7 @@ public final class LogTextMasker {
     }
 
     /** Строка целиком — номер карты (13–19 цифр, проверка Луна)? Для числовых значений JSON. */
-    static boolean isPan(final String digits) {
+    public static boolean isPan(final String digits) {
         return digits.length() >= PAN_MIN && digits.length() <= PAN_MAX && isDigits(digits)
             && luhn(digits, 0, digits.length());
     }
@@ -866,7 +867,7 @@ public final class LogTextMasker {
      * Разделитель групп цифр: любой пробельный символ (в том числе неразрывный пробел, узкий неразрывный, табуляция),
      * {@code - ( ) . / _ ,}. Номер карты пишут как угодно: 8600 1234…, 8600-1234…, 8600/1234…, 8600_1234…
      */
-    static boolean isNumberSeparator(final char c) {
+    public static boolean isNumberSeparator(final char c) {
         return c == ' ' || c == '-' || c == '(' || c == ')' || c == '.' || c == '/' || c == '_' || c == ','
             || Character.isWhitespace(c) || Character.isSpaceChar(c);
     }

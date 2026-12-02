@@ -8,6 +8,8 @@ import org.apache.logging.log4j.Level;
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
+import uz.b2c.kapitalbank.commons.observability.filter.HttpServerLoggingFilter;
+import uz.b2c.kapitalbank.commons.observability.interceptor.HttpClientLoggingInterceptor;
 import uz.b2c.kapitalbank.commons.observability.log4j.LibraryLookupAccess;
 
 /** Поля HTTP-записей по OpenTelemetry semantic conventions и собственные поля uz.kapitalbank.*. */
